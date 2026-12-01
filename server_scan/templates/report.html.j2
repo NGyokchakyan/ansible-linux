@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Server scan - {{ inventory_hostname }}</title>
+<style>
+  body { font-family: -apple-system, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 24px;
+         background: #0b0f14; color: #e6edf3; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .meta { color: #8b949e; font-size: 13px; margin-bottom: 20px; }
+  .summary { background: #161b22; border: 1px solid #30363d; border-radius: 8px;
+             padding: 16px; margin-bottom: 20px; line-height: 1.6; }
+  h2 { font-size: 15px; border-bottom: 1px solid #30363d; padding-bottom: 6px; margin-top: 28px; }
+  h3 { font-size: 13px; color: #8b949e; margin-top: 18px; margin-bottom: 6px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid #21262d; }
+  th { color: #8b949e; font-weight: 600; }
+  tr:hover { background: #161b22; }
+  pre { background: #0d1117; border: 1px solid #21262d; border-radius: 6px; padding: 10px;
+        overflow-x: auto; font-size: 12px; white-space: pre-wrap; word-break: break-word; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11px;
+           font-weight: 600; margin-left: 6px; }
+  .ok   { background: #1a7f37; color: #fff; }
+  .warn { background: #9a6700; color: #fff; }
+  .crit { background: #b62324; color: #fff; }
+</style>
+</head>
+<body>
+
+<h1>{{ inventory_hostname }}</h1>
+<div class="meta">
+  {{ ansible_distribution | default('') | e }} {{ ansible_distribution_version | default('') | e }}
+  &middot; kernel {{ ansible_kernel | default('n/a') | e }}
+  &middot; scanned {{ ansible_date_time.iso8601 | default('') }}
+</div>
+
+<div class="summary">
+  {{ sc_uptime.stdout | default('uptime: n/a') | e }}<br>
+  CPU: {{ ansible_processor_vcpus | default(ansible_processor_count | default('n/a')) }} vCPU
+  &middot; RAM: {{ (ansible_memtotal_mb | default(0) / 1024) | round(1) }} GiB
+  &middot; IP: {{ ansible_default_ipv4.address | default('n/a') | e }}
+  {% if (sc_uid0.stdout_lines | default([])) | length > 1 %}<span class="badge crit">EXTRA UID 0</span>{% endif %}
+  {% set upd = sc_updates.stdout | default('0') | trim %}
+  {% if upd | int(default=0) > 0 %}<span class="badge warn">{{ upd }} updates pending</span>{% endif %}
+  {% if sc_docker_present.rc == 0 %}<span class="badge ok">docker</span>{% endif %}
+</div>
+
+<h2>Disk</h2>
+<pre>{{ sc_disk.stdout | default('n/a') | e }}</pre>
+
+<h2>Memory</h2>
+<pre>{{ sc_mem.stdout | default('n/a') | e }}</pre>
+
+<h2>Network</h2>
+<pre>{{ sc_ips.stdout | default('n/a') | e }}</pre>
+<h3>Listening ports</h3>
+<pre>{{ sc_ports.stdout | default('n/a') | e }}</pre>
+
+<h2>Users</h2>
+<table>
+<tr><th>User</th><th>UID</th><th>Home</th><th>Shell</th></tr>
+{% for line in sc_users.stdout_lines | default([]) %}
+{% set f = line.split(':') %}
+<tr><td>{{ f[0] | e }}</td><td>{{ f[1] | e }}</td><td>{{ f[2] | e }}</td><td>{{ f[3] | e }}</td></tr>
+{% endfor %}
+</table>
+
+{% if (sc_uid0.stdout_lines | default([])) | length > 1 %}
+<p><span class="badge crit">WARN</span> extra UID 0 accounts: {{ sc_uid0.stdout_lines | join(', ') | e }}</p>
+{% endif %}
+
+<h3>authorized_keys</h3>
+<pre>{{ sc_authkeys.stdout | default('none') | e }}</pre>
+
+<h3>sudoers</h3>
+<pre>{{ sc_sudoers.stdout | default('none') | e }}</pre>
+
+<h2>Services (running)</h2>
+<pre>{{ sc_services.stdout | default('n/a') | e }}</pre>
+
+{% if sc_docker_present.rc == 0 %}
+<h2>Docker containers</h2>
+<pre>{{ sc_docker.stdout | default('n/a') | e }}</pre>
+{% endif %}
+
+<h2>Crontabs</h2>
+<pre>{{ sc_cron.stdout | default('none') | e }}</pre>
+
+<h2>sshd effective config</h2>
+<pre>{{ sc_sshd.stdout | default('n/a') | e }}</pre>
+
+<h2>Updates</h2>
+<p>{{ sc_updates.stdout | default('n/a') | trim | e }} package(s) upgradable</p>
+
+</body>
+</html>

@@ -1,0 +1,19 @@
+---
+# defaults file for auto_updates
+
+# Debian/Ubuntu: unattended-upgrades. Only the distro's own security origin
+# is enabled by default (see templates/50unattended-upgrades.j2) - third-party
+# repos (nginx.org, download.docker.com, PGDG, Remi, ondrej PPA) are never
+# touched by this, on purpose: those versions stay under this repo's control.
+#
+# Rocky/RHEL: dnf-automatic, upgrade_type=security. EPEL/Remi/nginx.org/PGDG/
+# docker-ce don't generally publish the advisory metadata "security" mode
+# filters on, so in practice this mostly covers the base/AppStream/BaseOS
+# repos too - same effect as the Debian side, for a different reason.
+auto_updates_type_redhat: security
+
+# Reboot automatically when an installed update needs it (e.g. a new kernel).
+# Off by default - these hosts run user-facing services, an unattended
+# reboot has real downtime. Turn on only if that's acceptable here.
+auto_updates_reboot: false
+auto_updates_reboot_time: "04:00"

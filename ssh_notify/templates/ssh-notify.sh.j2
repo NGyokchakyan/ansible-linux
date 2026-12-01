@@ -1,0 +1,53 @@
+#!/bin/bash
+# Managed by ansible (ssh_notify role) - do not edit by hand.
+#
+# Invoked by pam_exec on every PAM session event for sshd (see
+# /etc/pam.d/sshd). PAM sets PAM_TYPE/PAM_USER/PAM_RHOST/PAM_SERVICE in the
+# environment - no arguments are passed.
+#
+# Must never fail or block the login: errors are swallowed, the webhook call
+# is time-capped and backgrounded, and this always exits 0.
+
+set -u
+CONF="/etc/ssh-notify.conf"
+[[ -r "$CONF" ]] || exit 0
+# shellcheck disable=SC1090
+source "$CONF"
+
+# Only on a successful login, not on session close or other PAM services
+# that might share this script.
+[[ "${PAM_TYPE:-}" == "open_session" ]] || exit 0
+
+if [[ "$SCOPE" == "root" && "${PAM_USER:-}" != "root" ]]; then
+  exit 0
+fi
+
+USERNAME="${PAM_USER:-unknown}"
+SOURCE_IP="${PAM_RHOST:-unknown}"
+HOST=$(hostname -f 2>/dev/null || hostname)
+WHEN=$(date '+%Y-%m-%d %H:%M:%S %Z')
+MSG="SSH login: user=${USERNAME} from=${SOURCE_IP} host=${HOST} time=${WHEN}"
+
+send() {
+  # Build the JSON payload with python3 rather than hand-escaping - usernames
+  # and hostnames are low-risk, but this costs nothing and avoids ever
+  # shipping a broken payload because of a stray quote.
+  local url="$1" field="$2"
+  local payload
+  payload=$(python3 -c "import json,sys; print(json.dumps({sys.argv[1]: sys.argv[2]}))" "$field" "$MSG" 2>/dev/null) || return 0
+  curl -fsS -m 5 -X POST -H 'Content-Type: application/json' -d "$payload" "$url" >/dev/null 2>&1
+}
+
+(
+  if [[ -n "${MATTERMOST_WEBHOOK_URL:-}" ]]; then
+    send "$MATTERMOST_WEBHOOK_URL" text
+  fi
+  if [[ -n "${TELEGRAM_BOT_TOKEN:-}" && -n "${TELEGRAM_CHAT_ID:-}" ]]; then
+    curl -fsS -m 5 -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+      --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+      --data-urlencode "text=${MSG}" >/dev/null 2>&1
+  fi
+) &
+disown
+
+exit 0

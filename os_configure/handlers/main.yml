@@ -1,0 +1,55 @@
+---
+# handlers file for os_configure
+
+- block:
+  # Same self-healing restore as the Debian block below, not a plain
+  # `service: restarted` - a bad ruleset here used to have no rollback.
+  - name: Restart iptables RedHat
+    community.general.iptables_state:
+      state: restored
+      path: /etc/sysconfig/iptables
+    async: "{{ ansible_timeout }}"
+    poll: 0
+  - name: Restart ip6tables RedHat
+    community.general.iptables_state:
+      ip_version: ipv6
+      state: restored
+      path: /etc/sysconfig/ip6tables
+    async: "{{ ansible_timeout }}"
+    poll: 0
+  - name: Restart sshd RedHat
+    service:
+      name: sshd
+      state: restarted
+      enabled: yes
+      daemon_reload: yes
+  when: ansible_os_family == "RedHat"
+
+- block:
+  # iptables_state restores without dropping the connection Ansible is running
+  # over, which a plain `iptables-restore` of a DROP-policy ruleset can do.
+  - name: Restart iptables Debian
+    community.general.iptables_state:
+      state: restored
+      path: /etc/iptables/rules.v4
+    async: "{{ ansible_timeout }}"
+    poll: 0
+  - name: Restart ip6tables Debian
+    community.general.iptables_state:
+      ip_version: ipv6
+      state: restored
+      path: /etc/iptables/rules.v6
+    async: "{{ ansible_timeout }}"
+    poll: 0
+  - name: Restart ssh Debian
+    service:
+      name: ssh
+      state: restarted
+      enabled: yes
+      daemon_reload: yes
+  when: ansible_os_family == "Debian"
+
+- name: Restart journald
+  service:
+    name: systemd-journald
+    state: restarted

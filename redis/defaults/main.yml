@@ -1,0 +1,38 @@
+---
+# defaults file for redis
+
+# Package/service names as they ship on current Ubuntu/Debian and Rocky/RHEL.
+# Both distro families have been discussing (or already shipping, on some
+# newer point releases) a rename to the Valkey fork after the Redis license
+# change - if this host's AppStream/apt already made that switch, override
+# these four instead of guessing in the role.
+redis_package_debian: redis-server
+redis_service_debian: redis-server
+# Where Redis comes from on RedHat:
+#   remi      - Remi's remi-modular repo, real Redis (8.x), updated by dnf.
+#               The only packaged Redis on EL10: AppStream there ships Valkey
+#               instead. Same repo the php role already adds.
+#   appstream - the distro package (EL9 and earlier only).
+redis_redhat_source: "{{ 'remi' if ansible_distribution_major_version | int >= 10 else 'appstream' }}"
+# Module stream in remi-modular - list them with `dnf module list redis`.
+redis_remi_stream: "8.12"
+redis_package_redhat: redis
+redis_service_redhat: redis
+
+redis_conf_path: /etc/redis/redis.conf
+
+redis_bind: 127.0.0.1
+redis_port: 6379
+
+# Empty = no password (fine for bind=127.0.0.1, same-host clients only).
+# Set to require AUTH; never put a real password in this file - pass it with
+# -e or a vaulted group_vars file instead.
+redis_requirepass: ""
+
+# Memory cap. Empty = untouched (no limit - Redis grows until the OOM killer).
+# For a cache (WordPress object cache, Laravel cache) set e.g. "1gb" and keep
+# allkeys-lru, so old keys are evicted instead of writes failing. If this
+# instance also holds sessions or queues, use noeviction or a separate
+# instance - LRU will silently drop them.
+redis_maxmemory: ""
+redis_maxmemory_policy: allkeys-lru

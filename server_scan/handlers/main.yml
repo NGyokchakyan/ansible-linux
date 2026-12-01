@@ -1,0 +1,5 @@
+---
+# handlers file for server_scan
+#
+# Nothing to restart - this role only reads the host and writes a report
+# file on the control machine.

@@ -1,0 +1,8 @@
+# Managed by ansible (ssh_notify role) - do not edit by hand.
+# Secrets live here, not in the script, so the script itself can be world-
+# readable while this file stays root-only (0600).
+
+TELEGRAM_BOT_TOKEN="{{ ssh_notify_telegram_bot_token }}"
+TELEGRAM_CHAT_ID="{{ ssh_notify_telegram_chat_id }}"
+MATTERMOST_WEBHOOK_URL="{{ ssh_notify_mattermost_webhook_url }}"
+SCOPE="{{ ssh_notify_scope }}"

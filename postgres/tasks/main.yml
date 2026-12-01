@@ -1,0 +1,93 @@
+---
+# tasks file for postgres
+#
+# Both families add the official PGDG repo rather than using the distro's own
+# (usually older) postgresql package, so "latest" means the same thing on
+# both: whatever PGDG currently calls the current major.
+
+- block: #======RedHat======
+  - name: install the PGDG repo RPM
+    package:
+      name: "https://download.postgresql.org/pub/repos/yum/reporpms/EL-{{ ansible_distribution_major_version }}-{{ ansible_architecture }}/pgdg-redhat-repo-latest.noarch.rpm"
+      state: present
+      disable_gpg_check: yes
+
+  - name: make repoquery available
+    # dnf4 (el9) needs the plugin; dnf5 (el10) ships repoquery built in and
+    # has no such package - harmless no-op there if it fails.
+    package:
+      name: dnf-plugins-core
+      state: present
+    when: ansible_distribution_major_version == "9"
+
+  # PGDG ships every supported major side by side (postgresql15-server,
+  # postgresql16-server, ...) instead of one unversioned package the way the
+  # apt repo does - ask the repo which is newest rather than hardcoding it.
+  - name: find the newest PGDG postgresql-server package available
+    shell: |
+      set -o pipefail
+      dnf -y repoquery --available --qf '%{name}' 'postgresql[0-9]*-server' 2>/dev/null \
+        | grep -oE '[0-9]+' | sort -n -u | tail -1
+    register: pg_major_detect
+    changed_when: false
+    failed_when: pg_major_detect.stdout | trim | length == 0
+
+  - name: pick the postgresql major version
+    set_fact:
+      postgres_major: "{{ pg_major_detect.stdout | trim }}"
+
+  - name: install postgresql server and contrib
+    package:
+      name:
+        - "postgresql{{ postgres_major }}-server"
+        - "postgresql{{ postgres_major }}-contrib"
+      state: present
+
+  - name: check whether the data directory is already initialised
+    stat:
+      path: "/var/lib/pgsql/{{ postgres_major }}/data/PG_VERSION"
+    register: pg_data
+
+  - name: initialise the database cluster
+    command: "/usr/pgsql-{{ postgres_major }}/bin/postgresql-{{ postgres_major }}-setup initdb"
+    when: not pg_data.stat.exists
+
+  - name: start and enable postgresql
+    service:
+      name: "postgresql-{{ postgres_major }}"
+      state: started
+      enabled: yes
+  when: ansible_os_family == "RedHat"
+
+- block: #======Debian======
+  - name: install PGDG prerequisites
+    apt:
+      name: ['curl', 'ca-certificates', 'gnupg']
+      state: present
+  - name: create /etc/apt/keyrings
+    file:
+      path: /etc/apt/keyrings
+      state: directory
+      mode: '0755'
+  - name: download PGDG GPG key
+    get_url:
+      url: https://www.postgresql.org/media/keys/ACCC4CF8.asc
+      dest: /tmp/pgdg.asc
+      mode: '0644'
+  - name: dearmor PGDG GPG key
+    shell: gpg --dearmor < /tmp/pgdg.asc > /etc/apt/keyrings/pgdg.gpg
+    args:
+      creates: /etc/apt/keyrings/pgdg.gpg
+  - name: add PGDG apt repository
+    apt_repository:
+      repo: "deb [signed-by=/etc/apt/keyrings/pgdg.gpg] https://apt.postgresql.org/pub/repos/apt {{ ansible_distribution_release }}-pgdg main"
+      state: present
+      filename: pgdg
+      update_cache: yes
+  - name: install postgresql
+    # the unversioned "postgresql" package always depends on PGDG's current
+    # default major - this is what tracks "latest" on Debian/Ubuntu.
+    apt:
+      name: "{{ postgres_packages_debian }}"
+      state: present
+  when: ansible_os_family == "Debian"

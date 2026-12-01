@@ -1,0 +1,19 @@
+{% from 'ssh-knock-rules.j2' import ssh_rules with context %}
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT ACCEPT [0:0]
+-A INPUT -i lo -j ACCEPT
+-A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+{{ ssh_rules(allowed_ssh_v6) -}}
+{% if iptables_allow_http_any | bool %}
+-A INPUT -p tcp -m multiport --dports 80,443 -j ACCEPT
+{% elif iptables_allow_cloudflare | bool %}
+{% for net in allowed_http_v6 %}
+-A INPUT -p tcp -s {{ net }} -m multiport --dports 80,443 -j ACCEPT
+{% endfor %}
+{% endif %}
+{% if iptables_allow_icmp | bool %}
+-A INPUT -p ipv6-icmp -j ACCEPT
+{% endif %}
+COMMIT

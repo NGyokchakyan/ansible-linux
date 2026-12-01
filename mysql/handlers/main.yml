@@ -1,0 +1,7 @@
+---
+# handlers file for mysql
+
+- name: Restart mysql
+  service:
+    name: "{{ 'mysqld' if ansible_os_family == 'RedHat' else 'mysql' }}"
+    state: restarted

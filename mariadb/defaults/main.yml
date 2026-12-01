@@ -1,0 +1,18 @@
+---
+# defaults file for mariadb
+
+# true  -> unix socket only, no TCP listener at all (WordPress/PHP on the same
+#          host with DB_HOST 'localhost').
+# false -> TCP on mariadb_bind_address. Needed for Docker containers, which
+#          cannot reach the host's socket, and for anything connecting via
+#          127.0.0.1.
+mariadb_skip_networking: false
+mariadb_bind_address: 127.0.0.1
+
+mariadb_max_allowed_packet: 64M
+mariadb_slow_query_log: true
+mariadb_long_query_time: 2
+
+# InnoDB buffer pool. Empty = MariaDB default (128M). Size it from RAM once
+# you know what else runs on the host - typically 50-70% on a DB-only box.
+mariadb_innodb_buffer_pool_size: ""

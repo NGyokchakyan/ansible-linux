@@ -1,0 +1,15 @@
+---
+# defaults file for ssh_notify
+#
+# Set whichever of these you have a webhook for - the notify script checks
+# both at send time and posts to whichever is non-empty (both is fine too,
+# it then posts to both). At least one must be set, or the role refuses to
+# run (see tasks/main.yml).
+
+ssh_notify_telegram_bot_token: ""
+ssh_notify_telegram_chat_id: ""
+
+ssh_notify_mattermost_webhook_url: ""
+
+# Who triggers a notification: "all" (every account) or "root" only.
+ssh_notify_scope: all

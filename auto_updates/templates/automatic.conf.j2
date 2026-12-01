@@ -1,0 +1,12 @@
+; Managed by ansible (auto_updates role)
+[commands]
+upgrade_type = {{ auto_updates_type_redhat }}
+random_sleep = 360
+download_updates = yes
+apply_updates = yes
+
+[emitters]
+emit_via = stdio
+
+[base]
+debuglevel = 1

@@ -1,0 +1,13 @@
+# Managed by Ansible - timestamped, shared, never-lost bash history
+[ -n "${BASH_VERSION:-}" ] || return 0
+case $- in *i*) ;; *) return 0 ;; esac
+export HISTTIMEFORMAT="{{ history_time_format }}"
+export HISTSIZE={{ history_size }}
+export HISTFILESIZE={{ history_file_size }}
+shopt -s histappend
+# Write each command as it runs, so parallel sessions and a dropped connection
+# do not lose history.
+case "${PROMPT_COMMAND:-}" in
+  *"history -a"*) ;;
+  *) PROMPT_COMMAND="history -a${PROMPT_COMMAND:+; $PROMPT_COMMAND}" ;;
+esac

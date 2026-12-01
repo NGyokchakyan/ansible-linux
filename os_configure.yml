@@ -1,0 +1,6 @@
+---
+- name: installer
+  hosts: all
+  become: yes
+  roles:
+     - { role: os_configure }

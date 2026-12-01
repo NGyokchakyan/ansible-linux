@@ -1,0 +1,17 @@
+---
+# tasks file for openvpn_client
+
+- block: #======RedHat======
+  - name: install openvpn client
+    package:
+      name: openvpn
+      state: present
+  when: ansible_os_family == "RedHat"
+
+- block: #======Debian======
+  - name: install openvpn client
+    apt:
+      name: ['openvpn', 'openvpn-systemd-resolved']
+      state: present
+      update_cache: yes
+  when: ansible_os_family == "Debian"

@@ -1,0 +1,124 @@
+---
+# defaults file for os_configure
+
+# ---------- base packages ----------
+packages_common:
+  - curl
+  - wget
+  - nano
+  - telnet
+  - net-tools
+  - htop
+  - tcpdump
+  - iotop
+
+# ---------- firewall: which rule blocks go into the ruleset ----------
+# Cloudflare ranges (vars/main.yml) may reach 80/443
+iptables_allow_cloudflare: true
+# Open 80/443 to everyone. Takes precedence over iptables_allow_cloudflare
+iptables_allow_http_any: false
+# NAT for the VPN subnet, the VPN port, tun+ input and VPN forwarding. Set this
+# when the host runs the openvpn role - that role installs the daemon, this one
+# owns the firewall.
+iptables_openvpn_rules: "{{ install_openvpn | default(false) }}"
+iptables_allow_icmp: true
+
+# ---------- ssh / port knocking ----------
+ssh_port: 22
+
+# Headless servers rarely need this; set true to switch it back on.
+ssh_x11_forwarding: false
+# Disconnect a session after this many seconds of no client response,
+# ssh_client_alive_count_max missed probes in a row.
+ssh_client_alive_interval: 300
+ssh_client_alive_count_max: 2
+# Drop the connection after this many failed auth attempts in one session.
+ssh_max_auth_tries: 4
+# Port forwarding (ssh -L/-R, e.g. a DB tunnel). Off on a hardened host; set
+# true if you reach MariaDB/Postgres/Redis through an SSH tunnel.
+ssh_allow_tcp_forwarding: false
+# ssh -A. Lets the server use your local keys while you are logged in.
+ssh_allow_agent_forwarding: false
+
+# false -> ssh_port is plainly open. true -> it is DROPped until the source
+# address knocks knock_sequence in order (see templates/ssh-knock-rules.j2).
+ssh_port_knocking: false
+
+# Exactly three TCP ports. Must NOT be in ascending order, otherwise an
+# ordinary sequential port scan trips the whole sequence by accident.
+knock_sequence: [24814, 23858, 38287]
+# Seconds allowed between two consecutive knocks
+knock_window: 15
+# Seconds the SSH port stays open for an address after a completed knock
+knock_access_time: 15
+
+# Sources that reach SSH without knocking - your safety net against a lockout.
+# Keep a jump host or office range here before enabling knocking.
+allowed_ssh_v4: []
+allowed_ssh_v6: []
+
+# true -> also whitelist (in the saved ruleset, permanently) the address this
+# play connects from. Off: the bypass list is exactly allowed_ssh_v4/v6. The
+# play itself does not need it - it runs over one SSH master connection
+# (ControlPersist in ansible.cfg) opened before the firewall changes, which the
+# ESTABLISHED,RELATED rule keeps alive. Later runs knock first (run.sh asks).
+knock_keep_current_client: false
+
+# ---------- openvpn (only what the firewall rules need) ----------
+vpn_network: '10.10.0.0'
+vpn_port: '1194'
+
+# ---------- sysctl ----------
+sysctl_somaxconn: 65535
+sysctl_netdev_max_backlog: 65535
+sysctl_tcp_max_syn_backlog: 65535
+# Starts above the usual service ports: from 1024 an outgoing connection can
+# take 3306/5432/6379/8080 as its source port and a service restarting at that
+# moment fails to bind.
+sysctl_ip_local_port_range: "10240 65535"
+sysctl_tcp_fin_timeout: 15
+sysctl_tcp_tw_reuse: 1
+sysctl_tcp_keepalive_time: 300
+sysctl_tcp_keepalive_probes: 5
+sysctl_tcp_keepalive_intvl: 15
+sysctl_file_max: 1000000
+sysctl_swappiness: 10
+# SYN flood protection - answer SYNs with a cookie instead of queuing a
+# half-open connection when the backlog fills up.
+sysctl_tcp_syncookies: 1
+# Write-back: start flushing dirty pages earlier, block writers later.
+sysctl_dirty_background_ratio: 5
+sysctl_dirty_ratio: 15
+# Elasticsearch/OpenSearch refuse to start below this; harmless otherwise.
+sysctl_max_map_count: 262144
+# Unset = kernel default (0, heuristic). Redis/Valkey with RDB snapshots wants
+# 1; leave it off on hosts where MariaDB/PHP share RAM, since 1 means the
+# OOM killer, not a failed malloc, is what stops a runaway process.
+sysctl_overcommit_memory: ""
+# Hardening (redirects, source routing, kernel pointers, dmesg, setuid core
+# dumps). No reason to turn it off on a server; the switch is here anyway.
+sysctl_hardening: true
+
+# ---------- SELinux (RedHat only) ----------
+# Enforcing -> stays. Permissive -> switched to enforcing, unless AVC denials
+# were logged since boot: then left alone with a warning, because those are
+# exactly the things enforcing would break. Disabled -> left alone (needs a
+# full relabel and a reboot, not something to do mid-play).
+selinux_enforce: true
+
+# ---------- shell history ----------
+history_time_format: "%d.%m.%Y %H:%M:%S "
+history_size: 50000
+history_file_size: 100000
+
+# ---------- journald ----------
+journald_system_max_use: 1G
+journald_system_keep_free: 5G
+journald_runtime_max_use: 256M
+journald_max_retention: 30day
+
+# ---------- hard/soft limits ----------
+limits_nofile_soft: 65535
+limits_nofile_hard: 65535
+limits_nproc_soft: 65535
+limits_nproc_hard: 65535

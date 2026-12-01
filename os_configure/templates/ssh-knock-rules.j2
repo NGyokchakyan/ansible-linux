@@ -1,0 +1,28 @@
+{#
+  SSH access rules, shared by the IPv4/IPv6/OpenVPN rule templates.
+
+  ssh_port_knocking=false -> SSH is plainly open (historical behaviour).
+  ssh_port_knocking=true  -> SSH is closed until the source address has hit
+  knock_sequence in order, each knock within knock_window seconds of the
+  previous one. The last knock opens SSH for that address for
+  knock_access_time seconds; connections established inside that window stay
+  up afterwards via the ESTABLISHED,RELATED rule.
+
+  Addresses in `bypass` skip the knock entirely — keep at least one there
+  (a jump host, an office range, the VPN subnet) or a bad knock config
+  locks you out of the box.
+#}
+{% macro ssh_rules(bypass=[]) %}
+{% if ssh_port_knocking | bool %}
+{% for net in bypass %}
+-A INPUT -p tcp -s {{ net }} --dport {{ ssh_port }} -j ACCEPT
+{% endfor %}
+-A INPUT -p tcp --dport {{ knock_sequence[0] }} -m recent --name KNOCK1 --set -j DROP
+-A INPUT -p tcp --dport {{ knock_sequence[1] }} -m recent --name KNOCK1 --rcheck --seconds {{ knock_window }} -m recent --name KNOCK2 --set -j DROP
+-A INPUT -p tcp --dport {{ knock_sequence[2] }} -m recent --name KNOCK2 --rcheck --seconds {{ knock_window }} -m recent --name KNOCK_OK --set -j DROP
+-A INPUT -p tcp --dport {{ ssh_port }} -m recent --name KNOCK_OK --rcheck --seconds {{ knock_access_time }} -j ACCEPT
+-A INPUT -p tcp --dport {{ ssh_port }} -j DROP
+{% else %}
+-A INPUT -p tcp --dport {{ ssh_port }} -j ACCEPT
+{% endif %}
+{% endmacro %}

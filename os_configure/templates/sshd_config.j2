@@ -1,0 +1,40 @@
+# Managed by Ansible
+Port {{ ssh_port }}
+
+# Authentication: keys only
+PubkeyAuthentication yes
+AuthenticationMethods publickey
+PermitRootLogin prohibit-password
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+HostbasedAuthentication no
+IgnoreRhosts yes
+GSSAPIAuthentication no
+UsePAM yes
+StrictModes yes
+
+# Brute force / slow-connection limits
+LoginGraceTime 30
+MaxAuthTries {{ ssh_max_auth_tries }}
+MaxSessions 10
+MaxStartups 10:30:60
+ClientAliveInterval {{ ssh_client_alive_interval }}
+ClientAliveCountMax {{ ssh_client_alive_count_max }}
+
+# Forwarding
+X11Forwarding {{ 'yes' if ssh_x11_forwarding | bool else 'no' }}
+AllowTcpForwarding {{ 'yes' if ssh_allow_tcp_forwarding | bool else 'no' }}
+AllowAgentForwarding {{ 'yes' if ssh_allow_agent_forwarding | bool else 'no' }}
+AllowStreamLocalForwarding no
+PermitTunnel no
+PermitUserEnvironment no
+
+# Logging: VERBOSE records the key fingerprint of every login
+SyslogFacility AUTHPRIV
+LogLevel VERBOSE
+UseDNS no
+
+PrintMotd no
+AcceptEnv LANG LC_*
+Subsystem	sftp	{% if ansible_os_family == 'RedHat' %}/usr/libexec/openssh/sftp-server{% else %}/usr/lib/openssh/sftp-server{% endif %}

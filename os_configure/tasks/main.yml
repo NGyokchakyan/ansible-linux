@@ -1,0 +1,380 @@
+---
+# tasks file for os_configure
+#
+# Base OS setup: root SSH keys, sshd, the iptables ruleset (with optional port
+# knocking) and kernel tuning. OS-specific work sits in the two blocks below,
+# the way the rest of this repo does it.
+
+# The template REPLACES root's authorized_keys - an empty one would delete
+# every key and lock SSH out (it happened). Empty template = file untouched.
+- name: ssh keys config
+  template:
+    src: authorized_keys.j2
+    dest: /root/.ssh/authorized_keys
+    mode: '0600'
+  when: lookup('template', 'authorized_keys.j2') | trim | length > 0
+
+- name: note that root's authorized_keys was left alone
+  debug:
+    msg: >-
+      os_configure/templates/authorized_keys.j2 is empty - root's
+      authorized_keys on the host was not touched. Put your public key(s)
+      there to have this role manage them.
+  when: lookup('template', 'authorized_keys.j2') | trim | length == 0
+
+- name: sshd config
+  template:
+    src: sshd_config.j2
+    dest: /etc/ssh/sshd_config
+    mode: '0644'
+    validate: /usr/sbin/sshd -t -f %s
+  notify:
+  - Restart sshd RedHat
+  - Restart ssh Debian
+
+- name: bash history profile script
+  template:
+    src: history.sh.j2
+    dest: /etc/profile.d/history.sh
+    mode: '0644'
+
+- name: remove the old single-line history script history.sh replaces
+  file:
+    path: /etc/profile.d/histtimeformat.sh
+    state: absent
+
+- name: journald drop-in directory
+  file:
+    path: /etc/systemd/journald.conf.d
+    state: directory
+    mode: '0755'
+
+- name: cap journald disk use and retention
+  template:
+    src: journald.conf.j2
+    dest: /etc/systemd/journald.conf.d/99-ansible.conf
+    mode: '0644'
+  notify:
+  - Restart journald
+
+- name: weekly TRIM of filesystems that support it
+  # fstrim -a skips devices without discard support, so this is safe on
+  # rotating disks and VMs alike.
+  service:
+    name: fstrim.timer
+    state: started
+    enabled: yes
+  failed_when: false
+
+- name: validate the port knocking configuration
+  assert:
+    that:
+      - knock_sequence | length == 3
+      - knock_sequence | unique | length == 3
+      - ssh_port | int not in (knock_sequence | map('int') | list)
+      - knock_sequence | map('int') | list != (knock_sequence | map('int') | sort | list)
+      - knock_window | int > 0
+      - knock_access_time | int > 0
+    fail_msg: >-
+      knock_sequence must be three distinct TCP ports, none of them {{ ssh_port }},
+      and not in ascending order (an ascending sequence is tripped by an ordinary
+      port scan). knock_window and knock_access_time must be positive.
+  when: ssh_port_knocking | bool
+
+# The target itself knows the address we arrived from, which beats guessing a
+# public IP on the control machine - it is correct behind NAT too.
+- name: work out the address this play connects from
+  set_fact:
+    play_client_ip: "{{ ansible_env.SSH_CLIENT.split() | first }}"
+  when:
+    - ssh_port_knocking | bool
+    - knock_keep_current_client | bool
+    - ansible_env.SSH_CLIENT is defined
+
+- name: keep the connecting address able to reach SSH without knocking
+  set_fact:
+    allowed_ssh_v4: "{{ (allowed_ssh_v4 + [play_client_ip ~ '/32']) | unique }}"
+  when:
+    - play_client_ip is defined
+    - "':' not in play_client_ip"
+
+- name: keep the connecting address able to reach SSH without knocking (IPv6)
+  set_fact:
+    allowed_ssh_v6: "{{ (allowed_ssh_v6 + [play_client_ip ~ '/128']) | unique }}"
+  when:
+    - play_client_ip is defined
+    - "':' in play_client_ip"
+
+- name: report the bypass list that will be written
+  debug:
+    msg: >-
+      SSH bypass (reaches port {{ ssh_port }} without knocking):
+      v4={{ allowed_ssh_v4 | join(', ') | default('none', true) }}
+      v6={{ allowed_ssh_v6 | join(', ') | default('none', true) }}
+  when: ssh_port_knocking | bool
+
+- name: note that port knocking has no bypass source
+  debug:
+    msg: >-
+      Port knocking is enabled with no bypass source. This run continues over
+      its already-open SSH connection; every NEW SSH login - the next
+      ansible run included - must knock first (./knock.sh, or answer y to
+      "Knock before connecting?" in run.sh).
+  when:
+    - ssh_port_knocking | bool
+    - allowed_ssh_v4 | length == 0
+    - allowed_ssh_v6 | length == 0
+
+- block: #======RedHat======
+  - name: update dnf
+    package:
+      name: epel-release
+      state: present
+  - name: enable the CRB repository
+    # EPEL and Remi both expect CodeReady Builder. RHEL 10 ships dnf5, where the
+    # subcommand is `config-manager setopt`; the fallback covers dnf4.
+    shell: |
+      dnf -y config-manager setopt crb.enabled=1 \
+        || dnf -y config-manager --set-enabled crb
+    changed_when: true
+  - name: install latest system updates
+    package:
+      name: '*'
+      state: latest
+      update_cache: yes
+  - name: install common utilities
+    package:
+      name: "{{ packages_common }}"
+      state: present
+  - name: install SELinux management tools
+    package:
+      name: policycoreutils-python-utils
+      state: present
+  # SELinux only lets sshd bind ports labelled ssh_port_t. 22 already is;
+  # a custom ssh_port needs this or sshd fails to (re)start with EACCES -
+  # same issue the openvpn role already handles for a non-default vpn_port.
+  - name: label a non-default SSH port for SELinux
+    command: semanage port -a -t ssh_port_t -p tcp {{ ssh_port }}
+    register: semanage_ssh_port
+    changed_when: semanage_ssh_port.rc == 0
+    failed_when:
+      - semanage_ssh_port.rc != 0
+      - "'already defined' not in semanage_ssh_port.stderr"
+      - "'already defined' not in semanage_ssh_port.stdout"
+    when: ssh_port | int != 22
+  - name: read the SELinux mode
+    command: getenforce
+    register: selinux_mode
+    changed_when: false
+    failed_when: false
+  - name: look for AVC denials since boot
+    # In permissive mode these are logged, not enforced - each one is
+    # something that would break the moment enforcing goes on.
+    shell: ausearch -m avc -ts boot 2>/dev/null | grep -c 'type=AVC' || true
+    register: selinux_avc_count
+    changed_when: false
+    when:
+      - selinux_enforce | bool
+      - selinux_mode.stdout | default('') | trim == 'Permissive'
+  - name: switch SELinux to enforcing
+    ansible.posix.selinux:
+      policy: targeted
+      state: enforcing
+    when:
+      - selinux_enforce | bool
+      - selinux_mode.stdout | default('') | trim in ['Enforcing', 'Permissive']
+      - selinux_avc_count.stdout | default('0') | int == 0
+  - name: warn that SELinux was left permissive
+    debug:
+      msg: >-
+        SELinux is permissive and {{ selinux_avc_count.stdout | trim }} AVC
+        denial(s) were logged since boot - enforcing would break whatever
+        caused them, so it was left permissive. Review with
+        `ausearch -m avc -ts boot | audit2why`, fix the labels, rerun.
+    when:
+      - selinux_enforce | bool
+      - selinux_avc_count.stdout | default('0') | int > 0
+  - name: warn that SELinux is disabled
+    debug:
+      msg: >-
+        SELinux is disabled. Enabling it needs a full filesystem relabel and a
+        reboot - left unchanged.
+    when:
+      - selinux_enforce | bool
+      - selinux_mode.stdout | default('') | trim == 'Disabled'
+  - name: disable firewalld
+    # firewalld owns netfilter on a stock Rocky install and would undo every
+    # rule written below.
+    service:
+      name: firewalld
+      state: stopped
+      enabled: false
+      masked: true
+    ignore_errors: true
+  - name: install iptables
+    # RHEL 10 still ships the iptables CLI, as the nft-backed build in
+    # AppStream. iptables-nft-services provides iptables.service, the
+    # counterpart of Debian's netfilter-persistent.
+    package:
+      name: ['iptables-nft', 'iptables-nft-services', 'iptables-utils']
+      state: present
+  # A plain task, not a handler: nothing ever notified the old "enable at
+  # boot" handlers, so on RedHat the saved ruleset was never loaded at boot -
+  # a reboot came up with no firewall at all. Enabling does not start the
+  # unit, so the live ruleset is still applied only by the handlers below.
+  - name: load the saved iptables/ip6tables rulesets at boot
+    service:
+      name: "{{ item }}"
+      enabled: yes
+    loop: ['iptables', 'ip6tables']
+  - name: import iptables config
+    template:
+      src: iptables.j2
+      dest: /etc/sysconfig/iptables
+      mode: '0644'
+    notify:
+    - Restart iptables RedHat
+  - name: import ip6tables config
+    template:
+      src: ip6tables.j2
+      dest: /etc/sysconfig/ip6tables
+      mode: '0644'
+    notify:
+    - Restart ip6tables RedHat
+  when: ansible_os_family == "RedHat"
+
+- block: #======Debian======
+  - name: update apt
+    apt:
+      update_cache: yes
+      cache_valid_time: 3600
+  - name: install latest system updates
+    apt:
+      upgrade: dist
+  - name: install common utilities
+    apt:
+      name: "{{ packages_common }}"
+      state: present
+  - name: disable ufw
+    service:
+      name: ufw
+      state: stopped
+      enabled: false
+    ignore_errors: true
+  - name: install iptables
+    apt:
+      name: ['iptables', 'iptables-persistent']
+      state: present
+  - name: import iptables config
+    template:
+      src: iptables.j2
+      dest: /etc/iptables/rules.v4
+      mode: '0644'
+    notify:
+    - Restart iptables Debian
+  - name: import ip6tables config
+    template:
+      src: ip6tables.j2
+      dest: /etc/iptables/rules.v6
+      mode: '0644'
+    notify:
+    - Restart ip6tables Debian
+  when: ansible_os_family == "Debian"
+
+# The restore handlers fire only when a ruleset file changes. A run that died
+# after writing the files (before its handlers) left them unloaded - and every
+# later run saw no change, so IPv6 stayed on the boot default policy ACCEPT:
+# SSH over IPv6 with no knocking at all. Check the live policy instead of
+# trusting the file, and reload whichever family is not actually up.
+- name: check that the IPv4 ruleset is actually loaded
+  command: iptables -S INPUT
+  register: fw_live_v4
+  changed_when:
+    - fw_live_v4.rc == 0
+    - (fw_live_v4.stdout_lines | first | default('')) != '-P INPUT DROP'
+  failed_when: false
+  notify:
+  - Restart iptables RedHat
+  - Restart iptables Debian
+
+- name: check that the IPv6 ruleset is actually loaded
+  # rc != 0 -> IPv6 is disabled in the kernel; nothing to protect.
+  command: ip6tables -S INPUT
+  register: fw_live_v6
+  changed_when:
+    - fw_live_v6.rc == 0
+    - (fw_live_v6.stdout_lines | first | default('')) != '-P INPUT DROP'
+  failed_when: false
+  notify:
+  - Restart ip6tables RedHat
+  - Restart ip6tables Debian
+
+# Apply the firewall now rather than at the end of the play, so anything that
+# writes its own chains later (Docker) does so on top of the finished ruleset.
+- name: apply the firewall before anything builds on top of it
+  meta: flush_handlers
+
+# A ruleset reload flushes the filter table, and with it the DOCKER,
+# DOCKER-USER and DOCKER-ISOLATION chains dockerd created on an earlier run.
+# Only dockerd can rebuild them, and only a restart makes it do so.
+- name: check whether dockerd is running
+  command: systemctl is-active docker
+  register: docker_active
+  failed_when: false
+  changed_when: false
+
+- name: check whether Docker's iptables chains are present
+  command: iptables -n -L DOCKER
+  register: docker_chain
+  failed_when: false
+  changed_when: false
+  when: docker_active.stdout | trim == 'active'
+
+- name: restart Docker to rebuild the chains the firewall reload flushed
+  service:
+    name: docker
+    state: restarted
+  when:
+    - docker_active.stdout | trim == 'active'
+    - docker_chain.rc | default(0) != 0
+
+# Without this, the chains above exist only in the live tables: a reboot
+# restores the boot-time file this role just wrote (no DOCKER/DOCKER-USER/
+# DOCKER-ISOLATION chains) until someone happens to rerun the docker role,
+# whose own handler is the only other place this save normally happens.
+- name: save docker's rebuilt chains back into the boot ruleset RedHat
+  community.general.iptables_state:
+    state: saved
+    path: /etc/sysconfig/iptables
+  when:
+    - ansible_os_family == "RedHat"
+    - docker_active.stdout | trim == 'active'
+    - docker_chain.rc | default(0) != 0
+
+- name: save docker's rebuilt chains back into the boot ruleset Debian
+  community.general.iptables_state:
+    state: saved
+    path: /etc/iptables/rules.v4
+  when:
+    - ansible_os_family == "Debian"
+    - docker_active.stdout | trim == 'active'
+    - docker_chain.rc | default(0) != 0
+
+- name: configure sysctl
+  template:
+    src: sysctl-webserver.conf.j2
+    dest: /etc/sysctl.d/99-webserver.conf
+    mode: '0644'
+
+# Every run, not as a handler: a run that died after writing the file (and
+# before its handlers) left it unapplied, and the next run saw no change so
+# never applied it either. sysctl -p is idempotent.
+- name: apply sysctl
+  command: sysctl -p /etc/sysctl.d/99-webserver.conf
+  changed_when: false
+
+- name: configure hard/soft limits
+  template:
+    src: webserver-limits.conf.j2
+    dest: /etc/security/limits.d/99-webserver.conf
+    mode: '0644'

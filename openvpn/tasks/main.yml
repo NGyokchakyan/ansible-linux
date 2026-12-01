@@ -1,0 +1,224 @@
+---
+# tasks file for openvpn
+#
+# This role installs and configures the daemon and its PKI. The matching
+# firewall rules live in os_configure, behind iptables_openvpn_rules.
+
+- block: #======RedHat======
+  # openvpn and easy-rsa come from EPEL, which os_configure enables.
+  - name: install openvpn and dependencies
+    package:
+      name: ['easy-rsa', 'openvpn']
+      state: present
+  - name: copy easy-rsa to openvpn dir
+    copy:
+      src: /usr/share/easy-rsa/3/
+      dest: /etc/openvpn/certs/
+      mode: preserve
+      remote_src: yes
+  # SELinux only lets openvpn bind ports labelled openvpn_port_t. 1194 already
+  # is; anything else has to be added or the daemon fails to start with EACCES.
+  - name: label a non-default openvpn port for SELinux
+    command: semanage port -a -t openvpn_port_t -p udp {{ vpn_port }}
+    register: semanage_port
+    changed_when: semanage_port.rc == 0
+    failed_when:
+      - semanage_port.rc != 0
+      - "'already defined' not in semanage_port.stderr"
+      - "'already defined' not in semanage_port.stdout"
+    when: vpn_port | int != 1194
+  when: ansible_os_family == "RedHat"
+
+- block: #======Debian======
+  - name: install openvpn and dependencies
+    apt:
+      name: ['easy-rsa', 'openvpn', 'iptables-persistent']
+      state: present
+  - name: copy easy-rsa to openvpn dir
+    copy:
+      src: /usr/share/easy-rsa/
+      dest: /etc/openvpn/certs/
+      mode: preserve
+      remote_src: yes
+  when: ansible_os_family == "Debian"
+
+# Which systemd unit exists differs by distribution, and the unit dictates where
+# the config has to live:
+#   openvpn-server@.service  reads /etc/openvpn/server/*.conf  - Debian and RHEL
+#   openvpn@.service         reads /etc/openvpn/*.conf         - Debian only; on
+#                            RHEL/EPEL it is absent or masked
+# Asking systemd is more reliable than keying off the distribution.
+- name: check whether openvpn-server@ is available
+  command: systemctl show -p LoadState --value openvpn-server@server.service
+  register: ovpn_server_unit
+  changed_when: false
+  failed_when: false
+
+- name: check whether the legacy openvpn@ is available
+  command: systemctl show -p LoadState --value openvpn@server.service
+  register: ovpn_legacy_unit
+  changed_when: false
+  failed_when: false
+
+- name: assert that some openvpn unit is usable
+  assert:
+    that: >-
+      ovpn_server_unit.stdout | trim == 'loaded'
+      or ovpn_legacy_unit.stdout | trim == 'loaded'
+    fail_msg: >-
+      Neither openvpn-server@server.service nor openvpn@server.service is
+      loadable on this host (LoadState '{{ ovpn_server_unit.stdout | trim }}'
+      and '{{ ovpn_legacy_unit.stdout | trim }}'). The openvpn package should
+      provide one of them - check `systemctl list-unit-files "openvpn*"` and
+      whether a unit has been masked.
+
+- name: pick the openvpn unit and matching config path
+  set_fact:
+    openvpn_unit: "{{ 'openvpn-server@server' if ovpn_server_unit.stdout | trim == 'loaded' else 'openvpn@server' }}"
+    openvpn_conf: "{{ '/etc/openvpn/server/server.conf' if ovpn_server_unit.stdout | trim == 'loaded' else '/etc/openvpn/server.conf' }}"
+
+- name: report the chosen openvpn unit
+  debug:
+    msg: "using {{ openvpn_unit }} with config {{ openvpn_conf }}"
+
+- name: ensure the config directory exists
+  file:
+    path: "{{ openvpn_conf | dirname }}"
+    state: directory
+    mode: '0755'
+
+- name: openvpn server config
+  template:
+    src: openvpn.conf.j2
+    dest: "{{ openvpn_conf }}"
+    mode: '0644'
+    backup: yes
+  notify:
+  - Restart openvpn
+
+- name: deploy newClientCert.sh
+  template:
+    src: newClientCert.sh.j2
+    dest: /etc/openvpn/newClientCert.sh
+    mode: '0755'
+
+- name: deploy revokeClientCert.sh
+  template:
+    src: revokeClientCert.sh.j2
+    dest: /etc/openvpn/revokeClientCert.sh
+    mode: '0755'
+
+# Every PKI step is guarded by `creates`, so re-running the playbook never
+# regenerates keys.
+- name: init pki
+  shell:
+    chdir: /etc/openvpn/certs
+    cmd: ./easyrsa init-pki
+  args:
+    creates: /etc/openvpn/certs/pki
+
+- name: build ca
+  shell:
+    chdir: /etc/openvpn/certs
+    cmd: ./easyrsa --batch build-ca nopass
+  args:
+    creates: /etc/openvpn/certs/pki/ca.crt
+
+- name: generate dh params
+  shell:
+    chdir: /etc/openvpn/certs
+    cmd: ./easyrsa gen-dh
+  args:
+    creates: /etc/openvpn/certs/pki/dh.pem
+
+- name: build server certificate
+  shell:
+    chdir: /etc/openvpn/certs
+    cmd: EASYRSA_CRL_DAYS=3650 ./easyrsa --batch build-server-full vpn-server nopass
+  args:
+    creates: /etc/openvpn/certs/pki/issued/vpn-server.crt
+
+- name: generate crl
+  shell:
+    chdir: /etc/openvpn/certs
+    cmd: ./easyrsa gen-crl && cp ./pki/crl.pem ./crl.pem && chmod 644 ./crl.pem
+  args:
+    creates: /etc/openvpn/certs/crl.pem
+
+- name: generate tls-crypt key
+  shell:
+    cmd: openvpn --genkey tls-crypt /etc/openvpn/certs/ta.key
+  args:
+    creates: /etc/openvpn/certs/ta.key
+
+- name: create clients output dir
+  file:
+    path: /etc/openvpn/clients
+    state: directory
+    mode: '0700'
+
+- name: deploy checkpsw.sh
+  template:
+    src: checkpsw.sh.j2
+    dest: /etc/openvpn/checkpsw.sh
+    mode: '0755'
+  when: vpn_auth_user_pass | bool
+
+- name: deploy manageVpnUser.sh
+  template:
+    src: manageVpnUser.sh.j2
+    dest: /etc/openvpn/manageVpnUser.sh
+    mode: '0755'
+  when: vpn_auth_user_pass | bool
+
+- name: create psw-file if not exists
+  file:
+    path: /etc/openvpn/psw-file
+    state: touch
+    owner: root
+    group: "{{ vpn_nobody_group }}"
+    mode: '0640'
+    modification_time: preserve
+    access_time: preserve
+  when: vpn_auth_user_pass | bool
+
+- name: create openvpn auth log writable by nobody
+  file:
+    path: /var/log/openvpn-auth.log
+    state: touch
+    owner: nobody
+    group: "{{ vpn_nobody_group }}"
+    mode: '0640'
+    modification_time: preserve
+    access_time: preserve
+  when: vpn_auth_user_pass | bool
+
+- name: populate initial vpn users
+  # The password goes in via an environment variable, not an argv - a CLI
+  # argument is briefly visible to any local user via /proc/<pid>/cmdline or
+  # ps, an env var set this way is not.
+  shell:
+    cmd: /etc/openvpn/manageVpnUser.sh add "{{ item.name }}"
+  environment:
+    VPN_USER_PASSWORD: "{{ item.password }}"
+  loop: "{{ vpn_users | default([]) }}"
+  no_log: true
+  # Always rewrites the line with a freshly salted hash, even for the same
+  # password - there is no "already set to this" to compare against.
+  changed_when: true
+  when: vpn_auth_user_pass | bool
+
+- name: configure sysctl for openvpn
+  template:
+    src: sysctl-openvpn.conf.j2
+    dest: /etc/sysctl.d/99-openvpn.conf
+    mode: '0644'
+  notify:
+  - Apply openvpn sysctl
+
+- name: start and enable openvpn
+  systemd:
+    name: "{{ openvpn_unit }}"
+    state: started
+    enabled: yes
+    daemon_reload: yes

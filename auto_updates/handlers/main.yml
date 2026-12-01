@@ -1,0 +1,9 @@
+---
+# handlers file for auto_updates
+
+- name: Reload systemd and enable the reboot timer
+  systemd:
+    name: auto-updates-reboot.timer
+    daemon_reload: yes
+    enabled: yes
+    state: started

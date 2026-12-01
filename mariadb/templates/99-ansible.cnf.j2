@@ -1,0 +1,19 @@
+# Managed by Ansible
+[mysqld]
+{% if mariadb_skip_networking | bool %}
+skip-networking = 1
+{% else %}
+bind-address = {{ mariadb_bind_address }}
+{% endif %}
+# LOAD DATA LOCAL lets a client read files off the server - off unless needed
+local_infile = 0
+character-set-server = utf8mb4
+collation-server = utf8mb4_unicode_ci
+innodb_file_per_table = 1
+innodb_flush_log_at_trx_commit = 1
+{% if mariadb_innodb_buffer_pool_size | length > 0 %}
+innodb_buffer_pool_size = {{ mariadb_innodb_buffer_pool_size }}
+{% endif %}
+max_allowed_packet = {{ mariadb_max_allowed_packet }}
+slow_query_log = {{ 1 if mariadb_slow_query_log | bool else 0 }}
+long_query_time = {{ mariadb_long_query_time }}

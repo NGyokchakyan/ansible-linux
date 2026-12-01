@@ -1,0 +1,178 @@
+---
+# tasks file for k3s
+#
+# No RedHat/Debian split here - the official installer is distro-agnostic
+# (it handles SELinux itself on RHEL/Rocky by pulling in k3s-selinux when
+# needed). firewalld being masked is still required on Rocky, same as every
+# other role here - os_configure already does that regardless of k3s.
+#
+# Installs k3s, then helm and k9s alongside it, because managing a cluster
+# with just kubectl gets old fast. None of this opens anything in the
+# firewall: reach the API (6443) and kubelet (10250) over the openvpn tun+
+# interface, which os_configure already accepts in full when
+# iptables_openvpn_rules is on - don't open 6443 to the world for this.
+
+- name: require a server URL and token for an agent node
+  assert:
+    that:
+      - k3s_server_url | length > 0
+      - k3s_token | length > 0
+    fail_msg: >-
+      k3s_role=agent needs k3s_server_url (https://<server-ip>:6443) and
+      k3s_token (from the server: cat /var/lib/rancher/k3s/server/node-token).
+  when: k3s_role == "agent"
+
+# Minimal Rocky 10 images ship without tar: the helm installer needs it to
+# unpack its archive, and so does unarchive for k9s (plus gzip). git is what
+# `helm plugin install` clones with.
+- name: tools the helm and k9s installs need
+  package:
+    name: ['tar', 'gzip', 'git', 'curl']
+    state: present
+
+- name: download the k3s install script
+  get_url:
+    url: https://get.k3s.io
+    dest: /usr/local/src/k3s-install.sh
+    mode: '0755'
+
+- name: install k3s ({{ k3s_role }})
+  command: /usr/local/src/k3s-install.sh
+  args:
+    creates: /usr/local/bin/k3s
+  environment:
+    INSTALL_K3S_CHANNEL: "{{ k3s_channel }}"
+    INSTALL_K3S_EXEC: "{{ k3s_extra_args }}"
+    K3S_URL: "{{ k3s_server_url if k3s_role == 'agent' else '' }}"
+    K3S_TOKEN: "{{ k3s_token if k3s_role == 'agent' else '' }}"
+    # Readable by non-root too - kubectl/helm/k9s still need KUBECONFIG
+    # pointed at it, see the profile.d script below.
+    K3S_KUBECONFIG_MODE: "0644"
+
+- name: wait for the API server to answer
+  command: k3s kubectl get --raw=/readyz
+  register: k3s_ready
+  until: k3s_ready.rc == 0
+  retries: 10
+  delay: 6
+  changed_when: false
+  when: k3s_role == "server"
+
+- name: export KUBECONFIG for interactive shells
+  template:
+    src: k3s-kubeconfig.sh.j2
+    dest: /etc/profile.d/k3s-kubeconfig.sh
+    mode: '0644'
+  when: k3s_role == "server"
+
+# k9s, kubectl and helm all read ~/.kube/config when KUBECONFIG is unset -
+# and the profile.d export above reaches login shells only, not sudo,
+# `ssh host k9s`, cron or a plain `bash`. A symlink, not a copy: k3s rewrites
+# k3s.yaml on restart (cert rotation, server URL change) and a copy would go
+# stale silently.
+- name: ~/.kube directory for kubeconfig users
+  file:
+    path: "{{ '/root' if item == 'root' else '/home/' + item }}/.kube"
+    state: directory
+    owner: "{{ item }}"
+    mode: '0700'
+  loop: "{{ k3s_kubeconfig_users }}"
+  when: k3s_role == "server"
+
+- name: link ~/.kube/config to the k3s kubeconfig
+  file:
+    src: /etc/rancher/k3s/k3s.yaml
+    dest: "{{ '/root' if item == 'root' else '/home/' + item }}/.kube/config"
+    state: link
+    owner: "{{ item }}"
+    force: yes
+  loop: "{{ k3s_kubeconfig_users }}"
+  when: k3s_role == "server"
+
+- name: install helm
+  # get-helm-3 is itself idempotent (checks the installed version against
+  # the latest before doing anything) - `creates` just skips the network
+  # round-trip once it's there, matching this repo's "install once, bump by
+  # hand later" style for everything else (php, mysql, ...).
+  # pipefail: without it a failed download feeds bash an empty script, which
+  # exits 0 - the task goes green and helm is never installed.
+  shell: |
+    set -o pipefail
+    curl -sfL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+  args:
+    creates: /usr/local/bin/helm
+    executable: /bin/bash
+
+- name: check whether k9s is already installed
+  stat:
+    path: /usr/local/bin/k9s
+  register: k9s_bin
+
+- name: map this host's architecture to k9s' release naming
+  set_fact:
+    k9s_arch: "{{ k9s_arch_map[ansible_architecture] | default(ansible_architecture) }}"
+  when: not k9s_bin.stat.exists
+
+- name: query the latest k9s release
+  uri:
+    url: https://api.github.com/repos/derailed/k9s/releases/latest
+    return_content: yes
+  register: k9s_release
+  when: not k9s_bin.stat.exists
+
+# Anchored to the exact tarball name: each release also ships
+# k9s_linux_<arch>.apk/.deb/.rpm and a .tar.gz.sbom.json, and a loose
+# "linux_<arch>" match picked the .apk first.
+- name: pick this host's k9s release asset
+  set_fact:
+    k9s_asset_url: >-
+      {{ k9s_release.json.assets
+         | selectattr('name', 'match', '(?i)^k9s_linux_' + k9s_arch + '[.]tar[.]gz$')
+         | map(attribute='browser_download_url') | first | default('') }}
+  when: not k9s_bin.stat.exists
+
+- name: fail clearly if the release has no tarball for this architecture
+  assert:
+    that: k9s_asset_url | length > 0
+    fail_msg: >-
+      k9s {{ k9s_release.json.tag_name | default('?') }} has no
+      k9s_Linux_{{ k9s_arch }}.tar.gz - check k9s_arch_map for
+      {{ ansible_architecture }}.
+  when: not k9s_bin.stat.exists
+
+- name: download k9s
+  get_url:
+    url: "{{ k9s_asset_url }}"
+    dest: /tmp/k9s.tar.gz
+    mode: '0644'
+    # get_url skips an existing dest - a leftover from a failed run (once the
+    # wrong .apk asset) would otherwise be extracted again.
+    force: yes
+  when: not k9s_bin.stat.exists
+
+- name: extract the k9s binary
+  unarchive:
+    src: /tmp/k9s.tar.gz
+    dest: /usr/local/bin
+    remote_src: yes
+    include: [k9s]
+    mode: '0755'
+    # The tarball carries the release builder's uid (501:staff) - without
+    # this the binary in /usr/local/bin is owned by whoever has uid 501.
+    owner: root
+    group: root
+  when: not k9s_bin.stat.exists
+
+# Every run: also fixes a binary installed before the owner was set above.
+- name: k9s binary owned by root
+  file:
+    path: /usr/local/bin/k9s
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: clean up the k9s archive
+  file:
+    path: /tmp/k9s.tar.gz
+    state: absent
+  when: not k9s_bin.stat.exists

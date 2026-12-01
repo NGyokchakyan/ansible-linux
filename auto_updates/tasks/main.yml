@@ -1,0 +1,73 @@
+---
+# tasks file for auto_updates
+#
+# Keeps the base distro patched automatically. Third-party repos this
+# repo's own roles add (nginx.org, download.docker.com, PGDG, Remi, ondrej
+# PPA) are deliberately left out of scope here - see defaults/main.yml -
+# those versions stay under this repo's control, not auto-bumped overnight.
+
+- block: #======RedHat======
+  - name: install dnf-automatic
+    package:
+      name: ['dnf-automatic', 'dnf-utils']
+      state: present
+  - name: configure dnf-automatic
+    template:
+      src: automatic.conf.j2
+      dest: /etc/dnf/automatic.conf
+      mode: '0644'
+  - name: start and enable the dnf-automatic timer
+    systemd:
+      name: dnf-automatic.timer
+      enabled: yes
+      state: started
+      daemon_reload: yes
+
+  - name: deploy the reboot-if-needed script
+    template:
+      src: reboot-check.sh.j2
+      dest: /usr/local/bin/auto-updates-reboot-check.sh
+      mode: '0755'
+    when: auto_updates_reboot | bool
+  - name: deploy the reboot-if-needed service and timer
+    template:
+      src: "{{ item }}.j2"
+      dest: "/etc/systemd/system/{{ item }}"
+      mode: '0644'
+    loop:
+      - auto-updates-reboot.service
+      - auto-updates-reboot.timer
+    when: auto_updates_reboot | bool
+    notify: Reload systemd and enable the reboot timer
+
+  - name: disable the reboot-if-needed timer when auto_updates_reboot is off
+    systemd:
+      name: auto-updates-reboot.timer
+      enabled: no
+      state: stopped
+    failed_when: false
+    when: not (auto_updates_reboot | bool)
+  when: ansible_os_family == "RedHat"
+
+- block: #======Debian======
+  - name: install unattended-upgrades
+    apt:
+      name: ['unattended-upgrades', 'apt-listchanges']
+      state: present
+      update_cache: yes
+  - name: enable periodic apt updates
+    template:
+      src: 20auto-upgrades.j2
+      dest: /etc/apt/apt.conf.d/20auto-upgrades
+      mode: '0644'
+  - name: configure unattended-upgrades
+    template:
+      src: 50unattended-upgrades.j2
+      dest: /etc/apt/apt.conf.d/50unattended-upgrades
+      mode: '0644'
+  - name: start and enable unattended-upgrades
+    service:
+      name: unattended-upgrades
+      enabled: yes
+      state: started
+  when: ansible_os_family == "Debian"

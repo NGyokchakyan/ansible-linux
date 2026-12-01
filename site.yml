@@ -1,0 +1,28 @@
+---
+# Several roles in one run. Each role runs only when its install_* variable is
+# true; os_configure defaults to true, everything else to false.
+#
+#   ansible-playbook site.yml -i "1.2.3.4," -e "install_nginx=true install_docker=true"
+#   ansible-playbook site.yml -i "1.2.3.4," -e "install_os_configure=false install_docker=true"
+#
+# The per-role playbooks (os_configure.yml, nginx.yml, ...) stay the granular
+# entry points; this one is for provisioning a host from scratch.
+- name: installer
+  hosts: all
+  become: yes
+  roles:
+    - { role: os_configure,   when: install_os_configure | default(true)  | bool }
+    - { role: openvpn,        when: install_openvpn        | default(false) | bool }
+    - { role: openvpn_client, when: install_openvpn_client | default(false) | bool }
+    - { role: ssh_notify,     when: install_ssh_notify     | default(false) | bool }
+    - { role: docker,         when: install_docker         | default(false) | bool }
+    - { role: k3s,            when: install_k3s            | default(false) | bool }
+    - { role: nginx,          when: install_nginx          | default(false) | bool }
+    - { role: php,            when: install_php            | default(false) | bool }
+    - { role: mysql,          when: install_mysql          | default(false) | bool }
+    - { role: mariadb,        when: install_mariadb        | default(false) | bool }
+    - { role: postgres,       when: install_postgres       | default(false) | bool }
+    - { role: redis,          when: install_redis          | default(false) | bool }
+    - { role: auto_updates,   when: install_auto_updates   | default(false) | bool }
+    - { role: fail2ban,       when: install_fail2ban       | default(false) | bool }
+    - { role: server_scan,    when: install_server_scan    | default(false) | bool }

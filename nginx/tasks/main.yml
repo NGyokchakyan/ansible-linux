@@ -1,0 +1,235 @@
+---
+# tasks file for nginx
+
+# The vhost's set_real_ip_from list must match os_configure's firewall
+# allowlist exactly, or nginx trusts a CF-Connecting-IP header from a range
+# the firewall wouldn't even let through (or the reverse: blocks a range the
+# firewall accepts). Load the one canonical list from os_configure's own
+# vars rather than keeping a second copy here - works whether nginx.yml runs
+# through site.yml (os_configure already set these) or on its own.
+- name: load the canonical Cloudflare ranges (shared with os_configure)
+  include_vars: "{{ playbook_dir }}/os_configure/vars/main.yml"
+  when: allowed_http_v4 is not defined
+
+- block: #======RedHat======
+  - name: add nginx mainline repository
+    yum_repository:
+      name: nginx-mainline
+      description: nginx mainline repository
+      baseurl: "http://nginx.org/packages/mainline/rhel/{{ ansible_distribution_major_version }}/$basearch/"
+      gpgcheck: yes
+      gpgkey: https://nginx.org/keys/nginx_signing.key
+      enabled: yes
+      # nginx.org rebuilds faster than the distro; without this dnf can refuse
+      # the upgrade path on RedHat-family hosts.
+      module_hotfixes: yes
+  - name: install nginx
+    package:
+      name: nginx
+      state: latest
+  - name: install SELinux management tools
+    package:
+      name: policycoreutils-python-utils
+      state: present
+  # The vhost proxies to localhost:8000. Under SELinux httpd_t may not open
+  # outbound sockets unless this boolean is set, and nginx would log
+  # "Permission denied" on every request.
+  - name: read the httpd_can_network_connect SELinux boolean
+    command: getsebool httpd_can_network_connect
+    register: httpd_bool
+    changed_when: false
+    failed_when: false
+  - name: allow nginx to make outbound connections
+    command: setsebool -P httpd_can_network_connect on
+    when:
+      - httpd_bool.rc == 0
+      - "'--> off' in httpd_bool.stdout"
+  when: ansible_os_family == "RedHat"
+
+- block: #======Debian======
+  - name: create /etc/apt/keyrings
+    file:
+      path: /etc/apt/keyrings
+      state: directory
+      mode: '0755'
+  - name: download nginx GPG key
+    get_url:
+      url: https://nginx.org/keys/nginx_signing.key
+      dest: /tmp/nginx_signing.key
+      mode: '0644'
+  - name: dearmor nginx GPG key
+    shell: gpg --dearmor < /tmp/nginx_signing.key > /etc/apt/keyrings/nginx.gpg
+    args:
+      creates: /etc/apt/keyrings/nginx.gpg
+  - name: add nginx mainline repository
+    apt_repository:
+      repo: "deb [signed-by=/etc/apt/keyrings/nginx.gpg] http://nginx.org/packages/mainline/ubuntu {{ ansible_distribution_release }} nginx"
+      state: present
+      filename: nginx
+  - name: install nginx
+    apt:
+      name: nginx
+      state: latest
+      update_cache: yes
+  when: ansible_os_family == "Debian"
+
+# nginx.conf includes this directory with a wildcard. Debian's nginx.org package
+# creates it, the RedHat one does not.
+- name: create /etc/nginx/modules-enabled
+  file:
+    path: /etc/nginx/modules-enabled
+    state: directory
+    mode: '0755'
+
+- name: nginx config
+  template:
+    src: nginx.conf.j2
+    dest: /etc/nginx/nginx.conf
+    mode: '0644'
+    validate: nginx -t -c %s -p /etc/nginx/
+  notify:
+  - Reload nginx
+
+# A /run/nginx.pid left by anything other than nginx itself (a manual run, a
+# touch, a run while SELinux was permissive) carries var_run_t instead of
+# httpd_var_run_t; under enforcing nginx then can't write it and systemd
+# fails the start with result 'protocol'. Relabelling is a no-op when the
+# labels are already right.
+- name: restore SELinux labels on nginx runtime and log files
+  command: restorecon -Rv /run/nginx.pid /var/log/nginx /var/cache/nginx /etc/nginx
+  register: nginx_restorecon
+  changed_when: nginx_restorecon.stdout | length > 0
+  failed_when: false
+  when:
+    - ansible_os_family == "RedHat"
+    - ansible_selinux.status | default('disabled') == 'enabled'
+
+- name: start and enable nginx
+  service:
+    name: nginx
+    state: started
+    enabled: yes
+
+# ---------- optional: /opt/certs + symlinks (nginx_certs_dir) ----------
+# Placeholder pem files in /opt/certs, linked into /etc/nginx/certs, for certs
+# that are dropped in from outside (a CI deploy, a wildcard cert copied over).
+- block:
+  - name: create /opt/certs
+    file:
+      path: /opt/certs
+      state: directory
+      mode: '0755'
+
+  # /opt gets usr_t by default. cert_t is the type meant for TLS material -
+  # the same one the stock policy already gives /etc/letsencrypt/(live|archive)
+  # - so nginx under enforcing reads both locations alike, and the label
+  # survives a relabel and a policy update.
+  - name: label /opt/certs as TLS certificate storage for SELinux
+    shell: |
+      semanage fcontext -l | grep -q '^/opt/certs(/\.\*)?' \
+        || { semanage fcontext -a -t cert_t '/opt/certs(/.*)?' && echo CHANGED; }
+    register: nginx_certs_fcontext
+    changed_when: "'CHANGED' in nginx_certs_fcontext.stdout"
+    when:
+      - ansible_os_family == "RedHat"
+      - ansible_selinux.status | default('disabled') == 'enabled'
+
+  - name: create empty fullchain.pem if missing
+    file:
+      path: /opt/certs/fullchain.pem
+      state: touch
+      mode: '0644'
+      modification_time: preserve
+      access_time: preserve
+
+  - name: create empty privkey.pem if missing
+    file:
+      path: /opt/certs/privkey.pem
+      state: touch
+      mode: '0600'
+      modification_time: preserve
+      access_time: preserve
+
+  - name: create /etc/nginx/certs
+    file:
+      path: /etc/nginx/certs
+      state: directory
+      mode: '0755'
+
+  - name: symlink fullchain.pem into nginx certs
+    file:
+      src: /opt/certs/fullchain.pem
+      dest: /etc/nginx/certs/fullchain.pem
+      state: link
+      force: yes
+
+  - name: symlink privkey.pem into nginx certs
+    file:
+      src: /opt/certs/privkey.pem
+      dest: /etc/nginx/certs/privkey.pem
+      state: link
+      force: yes
+  when: nginx_certs_dir | bool
+
+# ---------- optional: vhost + certbot (domain) ----------
+- block:
+  - name: check if vhost config exists
+    stat:
+      path: /etc/nginx/conf.d/{{ domain }}.conf
+    register: vhost_conf
+
+  - name: deploy virtual host config
+    template:
+      src: vhost.conf.j2
+      dest: /etc/nginx/conf.d/{{ domain }}.conf
+      mode: '0644'
+    when: not vhost_conf.stat.exists
+    notify:
+    - Reload nginx
+
+  # Gated on the certificate itself, not on vhost_conf above - that one only
+  # tracks whether the vhost file exists, so a second run that finally
+  # supplies certbot_email (after a first run without one) would otherwise
+  # never obtain a certificate.
+  - name: install certbot and the nginx plugin
+    package:
+      name: ['certbot', 'python3-certbot-nginx']
+      state: present
+    when: certbot_email | length > 0
+
+  - name: check if a certificate already exists for this domain
+    stat:
+      path: "/etc/letsencrypt/live/{{ domain }}/fullchain.pem"
+    register: le_cert
+    when: certbot_email | length > 0
+
+  - name: obtain SSL certificate via certbot
+    command: >
+      certbot --nginx
+      -d {{ domain }}
+      -d www.{{ domain }}
+      --non-interactive
+      --agree-tos
+      -m {{ certbot_email }}
+    when:
+      - certbot_email | length > 0
+      - not le_cert.stat.exists
+    changed_when: true
+  when: domain | length > 0
+
+# Runs last, so it covers both /opt/certs (and the pem files created above)
+# and whatever certbot just wrote. certbot's own files are labelled right
+# already; this catches certs copied or moved in by hand - mv and cp -a keep
+# the source label (admin_home_t, user_home_t, ...), which nginx cannot read
+# under enforcing.
+- name: restore SELinux labels on certificate directories
+  shell: |
+    for d in /opt/certs /etc/letsencrypt; do
+      [ -e "$d" ] && restorecon -Rv "$d"
+    done
+    true
+  register: nginx_certs_restorecon
+  changed_when: "'Relabeled' in nginx_certs_restorecon.stdout"
+  when:
+    - ansible_os_family == "RedHat"
+    - ansible_selinux.status | default('disabled') == 'enabled'

@@ -1,0 +1,73 @@
+---
+# tasks file for mariadb
+#
+# Alternative to the mysql role - pick one. Both bind 3306 and use
+# /var/lib/mysql, so running both on the same host clashes; the check below
+# catches it before dnf/apt gets into a half-installed state.
+
+- name: gather installed package facts
+  package_facts:
+    manager: auto
+
+- name: fail if a MySQL server package is already installed
+  fail:
+    msg: >-
+      A MySQL server package is already installed on this host
+      ({{ ansible_facts.packages.keys() | select('match', '^mysql.*-server$') | list | join(', ') }}).
+      mysql and mariadb both bind 3306 and use /var/lib/mysql - pick one.
+  when: ansible_facts.packages.keys() | select('match', '^mysql.*-server$') | list | length > 0
+
+- block: #======RedHat======
+  - name: install mariadb server
+    package:
+      name: mariadb-server
+      state: latest
+  - name: start and enable mariadb
+    service:
+      name: mariadb
+      state: started
+      enabled: yes
+  when: ansible_os_family == "RedHat"
+
+- block: #======Debian======
+  - name: install mariadb server
+    apt:
+      name: mariadb-server
+      state: latest
+      update_cache: yes
+    environment:
+      DEBIAN_FRONTEND: noninteractive
+  - name: start and enable mariadb
+    service:
+      name: mariadb
+      state: started
+      enabled: yes
+  when: ansible_os_family == "Debian"
+
+- name: mariadb server config
+  template:
+    src: 99-ansible.cnf.j2
+    dest: "{{ '/etc/my.cnf.d/99-ansible.cnf' if ansible_os_family == 'RedHat' else '/etc/mysql/mariadb.conf.d/99-ansible.cnf' }}"
+    mode: '0644'
+  notify:
+  - Restart mariadb
+
+# What mariadb-secure-installation does, minus the interactive part. root
+# keeps unix_socket auth (the packaged default on both families), so there is
+# no root password to set or to store anywhere.
+- name: secure the installation (anonymous users, remote root, test db)
+  shell: |
+    set -e
+    before=$(mariadb -NBe "SELECT COUNT(*) FROM mysql.global_priv
+      WHERE User='' OR (User='root' AND Host NOT IN ('localhost','127.0.0.1','::1'))")
+    testdb=$(mariadb -NBe "SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='test'")
+    if [ "$before" -gt 0 ] || [ "$testdb" -gt 0 ]; then
+      mariadb -e "DELETE FROM mysql.global_priv WHERE User='';
+        DELETE FROM mysql.global_priv WHERE User='root' AND Host NOT IN ('localhost','127.0.0.1','::1');
+        DROP DATABASE IF EXISTS test;
+        DELETE FROM mysql.db WHERE Db='test' OR Db='test\\_%';
+        FLUSH PRIVILEGES;"
+      echo CHANGED
+    fi
+  register: mariadb_secure
+  changed_when: "'CHANGED' in mariadb_secure.stdout"

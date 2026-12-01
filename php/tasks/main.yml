@@ -1,0 +1,110 @@
+---
+# tasks file for php
+#
+# The fpm pool runs as php_fpm_pool_user/group (default "nginx" - the user
+# this repo's nginx role creates). php has no meta/dependency on nginx and
+# still installs fine without it, but php-fpm itself will fail to start if
+# that user doesn't exist - check for it up front with a clear message
+# instead of a cryptic php-fpm startup failure.
+
+- name: check that the php-fpm pool user exists
+  command: "getent passwd {{ php_fpm_pool_user }}"
+  register: php_fpm_pool_user_check
+  changed_when: false
+  failed_when: false
+
+- name: require the pool user to exist before php-fpm is configured to run as it
+  assert:
+    that: php_fpm_pool_user_check.rc == 0
+    fail_msg: >-
+      php-fpm's pool is set to run as user '{{ php_fpm_pool_user }}', but no
+      such user exists on this host. Run the nginx role first (it creates
+      it), or set php_fpm_pool_user/php_fpm_pool_group to an existing
+      user/group.
+
+- block: #======RedHat======
+  # Remi ships PHP as module streams in remi-modular (php:remi-8.4), which
+  # replace the base php-* packages at the distribution's own paths
+  # (/etc/php.ini, /etc/php-fpm.d, service php-fpm). This is Remi's own
+  # recommended way on EL 8/9/10 - EL10's remi-release has no per-version
+  # remi-php84 repo at all.
+  - name: install the Remi release package
+    package:
+      name: "https://rpms.remirepo.net/enterprise/remi-release-{{ ansible_distribution_major_version }}.rpm"
+      state: present
+      disable_gpg_check: yes
+  - name: enable the php:remi-{{ php_remi_stream }} module stream
+    # reset first so a host on the default (or another) stream switches
+    # cleanly; skipped when the stream is already enabled.
+    shell: |
+      set -e
+      if dnf -q module list --enabled php 2>/dev/null | grep -q "remi-{{ php_remi_stream }} \[e\]"; then
+        exit 0
+      fi
+      dnf -y module reset php
+      dnf -y module enable php:remi-{{ php_remi_stream }}
+      echo CHANGED
+    register: php_module
+    changed_when: "'CHANGED' in php_module.stdout"
+  - name: install php 8.4 and extensions
+    package:
+      name: "{{ php84_packages_redhat }}"
+      state: present
+  - name: php.ini config
+    template:
+      src: php.ini.j2
+      dest: /etc/php.ini
+      mode: '0644'
+    notify:
+    - Restart php-fpm RedHat
+  - name: php-fpm pool config
+    template:
+      src: www.conf.j2
+      dest: /etc/php-fpm.d/www.conf
+      mode: '0644'
+    notify:
+    - Restart php-fpm RedHat
+  - name: start and enable php-fpm
+    service:
+      name: php-fpm
+      state: started
+      enabled: yes
+  when: ansible_os_family == "RedHat"
+
+- block: #======Debian======
+  - name: install PPA dependencies
+    apt:
+      name: ['software-properties-common', 'gnupg', 'ca-certificates', 'apt-transport-https']
+      state: present
+  - name: add ondrej/php PPA
+    apt_repository:
+      repo: ppa:ondrej/php
+      state: present
+      update_cache: yes
+  - name: install php 8.4 and extensions
+    apt:
+      name: "{{ php84_packages_debian }}"
+      state: present
+  - name: php.ini config
+    template:
+      src: php.ini.j2
+      dest: "{{ item }}"
+      mode: '0644'
+    loop:
+      - /etc/php/8.4/cli/php.ini
+      - /etc/php/8.4/fpm/php.ini
+    notify:
+    - Restart php-fpm Debian
+  - name: php-fpm pool config
+    template:
+      src: www.conf.j2
+      dest: /etc/php/8.4/fpm/pool.d/www.conf
+      mode: '0644'
+    notify:
+    - Restart php-fpm Debian
+  - name: start and enable php8.4-fpm
+    service:
+      name: php8.4-fpm
+      state: started
+      enabled: yes
+  when: ansible_os_family == "Debian"

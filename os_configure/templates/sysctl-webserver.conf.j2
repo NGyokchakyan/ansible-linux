@@ -1,0 +1,55 @@
+# Managed by Ansible
+
+# Очередь соединений
+net.core.somaxconn = {{ sysctl_somaxconn }}
+net.core.netdev_max_backlog = {{ sysctl_netdev_max_backlog }}
+net.ipv4.tcp_max_syn_backlog = {{ sysctl_tcp_max_syn_backlog }}
+
+# Диапазон локальных портов
+net.ipv4.ip_local_port_range = {{ sysctl_ip_local_port_range }}
+
+# TCP таймауты и переиспользование сокетов
+net.ipv4.tcp_fin_timeout = {{ sysctl_tcp_fin_timeout }}
+net.ipv4.tcp_tw_reuse = {{ sysctl_tcp_tw_reuse }}
+
+# TCP keepalive
+net.ipv4.tcp_keepalive_time = {{ sysctl_tcp_keepalive_time }}
+net.ipv4.tcp_keepalive_probes = {{ sysctl_tcp_keepalive_probes }}
+net.ipv4.tcp_keepalive_intvl = {{ sysctl_tcp_keepalive_intvl }}
+
+# Открытые файлы
+fs.file-max = {{ sysctl_file_max }}
+
+# Swap
+vm.swappiness = {{ sysctl_swappiness }}
+
+# SYN flood protection
+net.ipv4.tcp_syncookies = {{ sysctl_tcp_syncookies }}
+
+# Write-back грязных страниц
+vm.dirty_background_ratio = {{ sysctl_dirty_background_ratio }}
+vm.dirty_ratio = {{ sysctl_dirty_ratio }}
+
+vm.max_map_count = {{ sysctl_max_map_count }}
+{% if sysctl_overcommit_memory | string | length > 0 %}
+vm.overcommit_memory = {{ sysctl_overcommit_memory }}
+{% endif %}
+{% if sysctl_hardening | bool %}
+
+# Hardening: ICMP redirects и source routing
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
+net.ipv4.conf.all.accept_source_route = 0
+net.ipv4.conf.default.accept_source_route = 0
+net.ipv6.conf.all.accept_redirects = 0
+net.ipv6.conf.default.accept_redirects = 0
+net.ipv6.conf.all.accept_source_route = 0
+net.ipv6.conf.default.accept_source_route = 0
+
+# Hardening: ядро
+kernel.kptr_restrict = 2
+kernel.dmesg_restrict = 1
+fs.suid_dumpable = 0
+{% endif %}

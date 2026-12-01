@@ -1,0 +1,33 @@
+---
+# defaults file for k3s
+
+# server -> this node runs the control plane (and, by default, is also a
+#           worker - k3s doesn't taint the server node the way kubeadm does).
+# agent  -> joins an existing server; requires k3s_server_url + k3s_token.
+k3s_role: server
+
+# INSTALL_K3S_CHANNEL - stable, latest, or a specific "v1.xx" channel.
+k3s_channel: stable
+
+# Extra flags for the k3s process itself (INSTALL_K3S_EXEC), e.g.
+# "--disable traefik" if you'd rather run your own ingress, or
+# "--node-external-ip <ip>" on a host with a NAT'd public address.
+k3s_extra_args: ""
+
+# Required when k3s_role is "agent": the server's URL (https://<ip>:6443)
+# and its join token (cat /var/lib/rancher/k3s/server/node-token on the
+# server).
+k3s_server_url: ""
+k3s_token: ""
+
+# Users that get ~/.kube/config -> /etc/rancher/k3s/k3s.yaml (server only),
+# so k9s/kubectl/helm work in any shell. A non-root user can read it only
+# while the kubeconfig itself is world-readable (K3S_KUBECONFIG_MODE).
+k3s_kubeconfig_users: [root]
+
+# k9s releases name their Linux tarball by this suffix - translate
+# ansible_architecture into it.
+k9s_arch_map:
+  x86_64: amd64
+  aarch64: arm64
+  armv7l: armv7

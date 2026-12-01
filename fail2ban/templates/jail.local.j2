@@ -1,0 +1,14 @@
+# Managed by ansible (fail2ban role)
+
+[DEFAULT]
+bantime  = {{ fail2ban_bantime }}
+findtime = {{ fail2ban_findtime }}
+maxretry = {{ fail2ban_maxretry }}
+bantime.increment = {{ 'true' if fail2ban_bantime_increment | bool else 'false' }}
+banaction = iptables-multiport
+banaction_allports = iptables-allports
+
+[sshd]
+enabled = true
+port    = {{ fail2ban_ssh_port }}
+backend = systemd

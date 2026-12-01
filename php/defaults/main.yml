@@ -1,0 +1,64 @@
+---
+# defaults file for php
+
+php84_packages_debian:
+  - php8.4
+  - php8.4-fpm
+  - php8.4-cli
+  - php8.4-common
+  - php8.4-mysql
+  - php8.4-curl
+  - php8.4-mbstring
+  - php8.4-xml
+  - php8.4-zip
+  - php8.4-bcmath
+  - php8.4-intl
+  - php8.4-gd
+  - php8.4-soap
+  - php8.4-redis
+  - php8.4-igbinary
+
+# Remi module stream on RedHat (`dnf module list php`). The Debian side and
+# the package lists below are 8.4-specific, so change them together.
+php_remi_stream: "8.4"
+
+# Remi serves these as 8.4. Several names (php-curl, php-zip) are virtual
+# provides that dnf resolves to whichever package ships the extension.
+php84_packages_redhat:
+  - php
+  - php-fpm
+  - php-cli
+  - php-common
+  - php-mysqlnd
+  - php-curl
+  - php-mbstring
+  - php-xml
+  - php-zip
+  - php-bcmath
+  - php-intl
+  - php-opcache
+  - php-gd
+  - php-soap
+  - php-sodium
+  - php-process
+  - php-pecl-redis6
+  - php-pecl-igbinary
+
+# /run is tmpfs: use the directory each distro's php-fpm package already ships a
+# tmpfiles.d entry for, so the socket directory survives a reboot.
+php_fpm_socket: "{{ '/run/php-fpm/php-fpm.sock' if ansible_os_family == 'RedHat' else '/run/php/php8.4-fpm.sock' }}"
+
+# The fpm pool runs as this user/group - "nginx" because this repo's nginx
+# role (nginx.org packages, both families) creates that user. Override if
+# php runs on its own without the nginx role, or behind a different web
+# server/user.
+php_fpm_pool_user: nginx
+php_fpm_pool_group: nginx
+
+# Set in the FPM pool (php_admin_value), not php.ini: web requests lose these,
+# CLI (WP-CLI, artisan, composer, cron) keeps them. A request can't undo it
+# with ini_set. This is defence in depth, not a security boundary.
+# Empty string = nothing disabled. proc_open is left out on purpose - backup
+# plugins (Duplicator, UpdraftPlus) and PDF/image tools need it; add it only
+# after testing those.
+php_fpm_disable_functions: "exec,passthru,shell_exec,system,popen,pcntl_exec"

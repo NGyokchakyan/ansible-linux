@@ -1,0 +1,20 @@
+#!/bin/bash
+set -euo pipefail
+
+[[ -z "${1:-}" ]] && { echo "Usage: $0 <client-name>"; exit 1; }
+
+CLIENT="$1"
+[[ "$CLIENT" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "Error: invalid client name '$CLIENT'"; exit 1; }
+
+EASY_RSA_LOC="/etc/openvpn/certs"
+
+cd "$EASY_RSA_LOC"
+./easyrsa --batch revoke "$CLIENT"
+./easyrsa gen-crl
+cp "${EASY_RSA_LOC}/pki/crl.pem" "${EASY_RSA_LOC}/crl.pem"
+chmod 644 "${EASY_RSA_LOC}/crl.pem"
+
+/etc/openvpn/manageVpnUser.sh del "$CLIENT" 2>/dev/null || true
+
+systemctl restart {{ openvpn_unit }}
+echo "Revoked: $CLIENT"

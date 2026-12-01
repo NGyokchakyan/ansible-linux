@@ -1,0 +1,8 @@
+# Managed by Ansible
+[mysqld]
+# Classic protocol (3306) and X Protocol (33060) - both localhost only.
+# Without the second line MySQL 8 keeps 33060 open on every interface.
+bind-address = 127.0.0.1
+mysqlx-bind-address = 127.0.0.1
+# LOAD DATA LOCAL lets a client read files off the server - off unless needed
+local_infile = 0

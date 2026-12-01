@@ -1,0 +1,39 @@
+---
+# tasks file for ssh_notify
+#
+# Posts a Telegram or Mattermost message on every SSH login, via a PAM
+# session hook - independent of os_configure/sshd_config, so it does not
+# need sshd reloaded or restarted.
+
+- name: require at least one webhook
+  assert:
+    that:
+      - (ssh_notify_mattermost_webhook_url | length > 0)
+        or (ssh_notify_telegram_bot_token | length > 0 and ssh_notify_telegram_chat_id | length > 0)
+    fail_msg: >-
+      Set ssh_notify_mattermost_webhook_url, or both
+      ssh_notify_telegram_bot_token and ssh_notify_telegram_chat_id.
+
+- name: deploy the notify config (secrets, 0600)
+  template:
+    src: ssh-notify.conf.j2
+    dest: /etc/ssh-notify.conf
+    owner: root
+    group: root
+    mode: '0600'
+  no_log: true
+
+- name: deploy the notify script
+  template:
+    src: ssh-notify.sh.j2
+    dest: /usr/local/bin/ssh-notify.sh
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: hook the script into sshd's PAM session
+  lineinfile:
+    path: /etc/pam.d/sshd
+    line: 'session optional pam_exec.so seteuid /usr/local/bin/ssh-notify.sh'
+    insertafter: EOF
+    state: present

@@ -1,0 +1,41 @@
+---
+# tasks file for fail2ban
+#
+# Bans go straight into iptables (banaction=iptables-multiport, fail2ban's
+# own default). os_configure owns the base ruleset, and os_configure's own
+# restart handler does a full iptables-restore/iptables_state restore on any
+# later run of it - that replaces the whole table, wiping fail2ban's chain
+# and any live bans along with it until fail2ban itself restarts (it replays
+# its ban database from /var/lib/fail2ban on start, so a reboot or
+# `systemctl restart fail2ban` puts them back). If that gap matters, restart
+# fail2ban right after an os_configure run.
+
+- block: #======RedHat======
+  - name: install fail2ban
+    # fail2ban-systemd ships the journal backend fail2ban needs for the
+    # sshd jail's backend=systemd below - EPEL (os_configure enables it).
+    package:
+      name: ['fail2ban', 'fail2ban-systemd']
+      state: present
+  when: ansible_os_family == "RedHat"
+
+- block: #======Debian======
+  - name: install fail2ban
+    apt:
+      name: fail2ban
+      state: present
+      update_cache: yes
+  when: ansible_os_family == "Debian"
+
+- name: jail.local
+  template:
+    src: jail.local.j2
+    dest: /etc/fail2ban/jail.local
+    mode: '0644'
+  notify: Restart fail2ban
+
+- name: start and enable fail2ban
+  service:
+    name: fail2ban
+    state: started
+    enabled: yes

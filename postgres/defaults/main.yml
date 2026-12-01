@@ -1,0 +1,13 @@
+---
+# defaults file for postgres
+#
+# "latest" is resolved at run time, not pinned here:
+#  - Debian/Ubuntu: the unversioned "postgresql" package from apt.postgresql.org
+#    (PGDG) always depends on whatever major PGDG currently calls default.
+#  - Rocky/RHEL: PGDG's yum repo ships every supported major side by side as
+#    postgresqlNN-server; this role repoquery's the highest NN available and
+#    installs that one. Not verified on a live host - see README.
+
+postgres_packages_debian:
+  - postgresql
+  - postgresql-contrib

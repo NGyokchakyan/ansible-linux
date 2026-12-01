@@ -1,0 +1,37 @@
+local {{ ansible_facts["default_ipv4"]["address"] }}
+server {{ vpn_network }} 255.255.255.0
+proto udp
+port {{ vpn_port }}
+dev tun
+
+key /etc/openvpn/certs/pki/private/vpn-server.key
+ca /etc/openvpn/certs/pki/ca.crt
+cert /etc/openvpn/certs/pki/issued/vpn-server.crt
+dh /etc/openvpn/certs/pki/dh.pem
+crl-verify /etc/openvpn/certs/crl.pem
+tls-crypt /etc/openvpn/certs/ta.key
+
+ifconfig-pool-persist ipp.txt
+
+push "redirect-gateway def1 bypass-dhcp"
+push "dhcp-option DNS {{ vpn_dns_primary }}"
+push "dhcp-option DNS {{ vpn_dns_secondary }}"
+
+cipher AES-256-GCM
+auth SHA256
+tls-version-min 1.2
+keepalive 10 60
+persist-key
+persist-tun
+explicit-exit-notify 1
+user nobody
+group {{ vpn_nobody_group }}
+
+{% if vpn_auth_user_pass | bool %}
+script-security 2
+auth-user-pass-verify /etc/openvpn/checkpsw.sh via-file
+{% endif %}
+
+status openvpn-status.log
+log-append openvpn.log
+verb 3

@@ -1,0 +1,21 @@
+---
+# handlers file for docker
+#
+# dockerd writes its own DOCKER / DOCKER-USER / DOCKER-ISOLATION chains when it
+# starts. They live only in the running tables, so they are saved back into the
+# boot-time ruleset here - otherwise the next reboot restores the file
+# os_configure wrote and containers come up without connectivity.
+
+- block:
+  - name: iptables save RedHat
+    community.general.iptables_state:
+      state: saved
+      path: /etc/sysconfig/iptables
+  when: ansible_os_family == "RedHat"
+
+- block:
+  - name: iptables save Debian
+    community.general.iptables_state:
+      state: saved
+      path: /etc/iptables/rules.v4
+  when: ansible_os_family == "Debian"

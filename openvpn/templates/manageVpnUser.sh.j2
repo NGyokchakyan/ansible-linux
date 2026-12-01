@@ -1,0 +1,57 @@
+#!/bin/bash
+set -euo pipefail
+
+# psw-file format: username:$6$salt$hash  (SHA-512 crypt, same as /etc/shadow)
+
+PASSFILE="/etc/openvpn/psw-file"
+CMD="${1:-}"
+USER="${2:-}"
+# Prefer $3 for interactive/manual use; ansible passes the password via this
+# env var instead so it never appears in argv (visible via ps/proc to any
+# local user for as long as this process runs).
+PASS="${3:-${VPN_USER_PASSWORD:-}}"
+
+usage() {
+    echo "Usage: $0 <add|del|list|passwd> [username] [password]"
+    echo "  add    <user> <pass>  -- add or update user (password will be hashed)"
+    echo "  del    <user>         -- remove user"
+    echo "  passwd <user> <pass>  -- change password"
+    echo "  list                  -- show all users"
+    exit 1
+}
+
+[[ -z "$CMD" ]] && usage
+
+touch "$PASSFILE"
+chown root:{{ vpn_nobody_group }} "$PASSFILE"
+chmod 640 "$PASSFILE"
+
+validate_user() {
+    [[ "$1" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "Error: username '$1' contains invalid characters."; exit 1; }
+}
+
+case "$CMD" in
+    add|passwd)
+        [[ -z "$USER" || -z "$PASS" ]] && usage
+        validate_user "$USER"
+        # -stdin, not "openssl passwd -6 $PASS" - same argv-visibility reason
+        # as above, one process down.
+        hash=$(openssl passwd -6 -stdin <<< "$PASS")
+        sed -i "/^${USER}:/d" "$PASSFILE"
+        echo "${USER}:${hash}" >> "$PASSFILE"
+        echo "User '$USER' saved (password hashed with SHA-512)."
+        ;;
+    del)
+        [[ -z "$USER" ]] && usage
+        validate_user "$USER"
+        sed -i "/^${USER}:/d" "$PASSFILE"
+        echo "User '$USER' removed."
+        ;;
+    list)
+        echo "=== VPN users ==="
+        cut -d: -f1 "$PASSFILE"
+        ;;
+    *)
+        usage
+        ;;
+esac

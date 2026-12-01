@@ -1,0 +1,13 @@
+# Managed by Ansible
+
+# Все пользователи
+*    soft nofile {{ limits_nofile_soft }}
+*    hard nofile {{ limits_nofile_hard }}
+*    soft nproc  {{ limits_nproc_soft }}
+*    hard nproc  {{ limits_nproc_hard }}
+
+# root
+root soft nofile {{ limits_nofile_soft }}
+root hard nofile {{ limits_nofile_hard }}
+root soft nproc  {{ limits_nproc_soft }}
+root hard nproc  {{ limits_nproc_hard }}

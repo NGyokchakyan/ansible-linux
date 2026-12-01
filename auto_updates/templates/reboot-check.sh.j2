@@ -1,0 +1,9 @@
+#!/bin/bash
+# Managed by ansible (auto_updates role).
+# dnf-automatic has no built-in reboot-if-needed, unlike unattended-upgrades -
+# this plus the timer/service below are that missing piece for RedHat.
+set -uo pipefail
+if ! needs-restarting -r >/dev/null 2>&1; then
+  logger -t auto-updates "reboot required after automatic updates - rebooting now"
+  systemctl reboot
+fi

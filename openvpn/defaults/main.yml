@@ -1,0 +1,28 @@
+---
+# defaults file for openvpn
+
+vpn_network: '10.10.0.0'
+vpn_server_address: '127.0.0.1'
+vpn_port: '1194'
+vpn_dns_primary: '1.1.1.1'
+vpn_dns_secondary: '1.0.0.1'
+
+# false -> certificates only. true -> certificates plus login/password
+vpn_auth_user_pass: false
+# list of {name, password}, created on first run when vpn_auth_user_pass is true
+vpn_users: []
+
+# nobody's primary group: nogroup on Debian, nobody on RedHat
+vpn_nobody_group: "{{ 'nobody' if ansible_os_family == 'RedHat' else 'nogroup' }}"
+
+# Whether generated client .ovpn configs drop privileges to user/group after
+# opening the tun device. Off by default: the client's OS is unknown to this
+# server (the group is "nogroup" on Debian/Ubuntu, "nobody" on RHEL/Rocky,
+# something else again anywhere that isn't Linux at all), so a hardcoded
+# group name here can make the client fail to start on the wrong platform.
+# Turn on only if every client is known to use vpn_client_nobody_group.
+vpn_client_drop_privileges: false
+vpn_client_nobody_group: nogroup
+
+# The firewall itself (NAT, the VPN port, tun+ input, forwarding) belongs to
+# os_configure - run it with iptables_openvpn_rules=true.

@@ -1,0 +1,7 @@
+---
+# handlers file for mariadb
+
+- name: Restart mariadb
+  service:
+    name: mariadb
+    state: restarted

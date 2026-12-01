@@ -1,0 +1,14 @@
+---
+# defaults file for fail2ban
+
+# fail2ban's "port = ssh" alias always means 22 (/etc/services), it does not
+# read sshd_config - keep this in sync with os_configure's ssh_port by hand
+# if you changed it there.
+fail2ban_ssh_port: 22
+
+fail2ban_bantime: 1h
+fail2ban_findtime: 10m
+fail2ban_maxretry: 5
+
+# Grow the ban time for repeat offenders instead of a flat bantime.
+fail2ban_bantime_increment: true

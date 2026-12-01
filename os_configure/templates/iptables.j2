@@ -1,0 +1,48 @@
+{% from 'ssh-knock-rules.j2' import ssh_rules with context %}
+{#
+  Every block below is switched by its own variable, so one template covers a
+  plain web server, a VPN server, and a Docker host. See the README table.
+
+  The nat table is emitted ONLY when the VPN needs it: iptables-restore flushes
+  every table the file mentions, and an empty *nat section would wipe Docker's
+  nat chains on every reload.
+#}
+{% set want_nat = iptables_openvpn_rules | bool %}
+{% if want_nat %}
+*nat
+:PREROUTING ACCEPT [0:0]
+:INPUT ACCEPT [0:0]
+:OUTPUT ACCEPT [0:0]
+:POSTROUTING ACCEPT [0:0]
+-A POSTROUTING -s {{ vpn_network }}/24 ! -d {{ vpn_network }}/24 -j SNAT --to-source {{ ansible_facts["default_ipv4"]["address"] }}
+COMMIT
+{% endif %}
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT ACCEPT [0:0]
+-A INPUT -i lo -j ACCEPT
+-A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+{{ ssh_rules(allowed_ssh_v4) -}}
+{% if iptables_allow_http_any | bool %}
+-A INPUT -p tcp -m multiport --dports 80,443 -j ACCEPT
+{% elif iptables_allow_cloudflare | bool %}
+{% for net in allowed_http_v4 %}
+-A INPUT -p tcp -s {{ net }} -m multiport --dports 80,443 -j ACCEPT
+{% endfor %}
+{% endif %}
+{% if iptables_openvpn_rules | bool %}
+-A INPUT -p udp -m udp --dport {{ vpn_port }} -j ACCEPT
+{#
+  The previous OpenVPN-specific template ran INPUT with an ACCEPT policy, so VPN
+  clients could reach services on the server itself. INPUT is DROP here, so keep
+  that reachable explicitly rather than silently tightening it.
+#}
+-A INPUT -i tun+ -j ACCEPT
+-A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+-A FORWARD -s {{ vpn_network }}/24 -j ACCEPT
+{% endif %}
+{% if iptables_allow_icmp | bool %}
+-A INPUT -p icmp -j ACCEPT
+{% endif %}
+COMMIT

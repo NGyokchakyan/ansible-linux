@@ -1,0 +1,6 @@
+---
+# handlers file for ssh_notify
+#
+# Nothing to restart - PAM reads /etc/pam.d/sshd fresh on every new
+# connection, and the script/conf are read at notify time, not at sshd
+# startup.

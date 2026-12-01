@@ -1,0 +1,14 @@
+---
+# defaults file for nginx
+#
+# Only nginx itself (package, nginx.conf, service) is unconditional. Each part
+# below runs only when asked for; left at the defaults it is skipped.
+
+# Vhost /etc/nginx/conf.d/<domain>.conf. Empty = no vhost, no certbot.
+domain: ""
+# Let's Encrypt via certbot for <domain>. Empty = certbot is skipped.
+# Needs domain.
+certbot_email: ""
+# /opt/certs with placeholder fullchain.pem/privkey.pem, symlinked into
+# /etc/nginx/certs - for certs deployed from outside (CI, copied wildcard).
+nginx_certs_dir: false

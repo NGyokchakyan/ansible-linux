@@ -1,0 +1,153 @@
+---
+# tasks file for server_scan
+#
+# Read-only inventory snapshot - OS, resources, network, users, sudoers,
+# services, docker, crontabs, pending updates. Every task below is a plain
+# read (changed_when: false), nothing here ever modifies the host. This is
+# a quick "what's on this box" snapshot, not a compromise/IR audit - it
+# doesn't check package integrity, SUID binaries, deleted-exe processes etc.
+#
+# The report is rendered on the control machine (delegate_to: localhost) -
+# nothing is written to or left on the scanned host.
+
+- name: uptime
+  command: uptime -p
+  register: sc_uptime
+  changed_when: false
+  failed_when: false
+
+- name: disk usage
+  command: df -hT -x tmpfs -x devtmpfs
+  register: sc_disk
+  changed_when: false
+
+- name: memory usage
+  command: free -h
+  register: sc_mem
+  changed_when: false
+
+- name: ip addresses
+  command: ip -br a
+  register: sc_ips
+  changed_when: false
+
+- name: listening ports
+  command: ss -tulpn
+  register: sc_ports
+  changed_when: false
+  failed_when: false
+
+- name: users with a login shell
+  shell: |
+    set -o pipefail
+    getent passwd | awk -F: '($7 !~ /nologin|false/) {print $1":"$3":"$6":"$7}'
+  args:
+    executable: /bin/bash
+  register: sc_users
+  changed_when: false
+
+- name: extra UID 0 accounts
+  shell: |
+    set -o pipefail
+    getent passwd | awk -F: '$3 == 0 {print $1}'
+  args:
+    executable: /bin/bash
+  register: sc_uid0
+  changed_when: false
+
+- name: authorized_keys counts
+  shell: |
+    set -o pipefail
+    for h in $(getent passwd | awk -F: '($7 !~ /nologin|false/) {print $6}' | sort -u); do
+      f="$h/.ssh/authorized_keys"
+      [ -r "$f" ] && echo "$h: $(grep -c '^ssh-' "$f" 2>/dev/null || echo 0) key(s)"
+    done
+  args:
+    executable: /bin/bash
+  register: sc_authkeys
+  changed_when: false
+  failed_when: false
+
+- name: sudoers entries
+  shell: |
+    set -o pipefail
+    grep -rhE '^[^#[:space:]].*ALL' /etc/sudoers /etc/sudoers.d/ 2>/dev/null || true
+  args:
+    executable: /bin/bash
+  register: sc_sudoers
+  changed_when: false
+  failed_when: false
+
+- name: running services
+  shell: |
+    set -o pipefail
+    systemctl list-units --type=service --state=running --no-legend --plain | awk '{print $1}' | sort
+  args:
+    executable: /bin/bash
+  register: sc_services
+  changed_when: false
+
+- name: check whether docker is present
+  command: which docker
+  register: sc_docker_present
+  changed_when: false
+  failed_when: false
+
+- name: docker containers
+  command: docker ps -a
+  register: sc_docker
+  changed_when: false
+  failed_when: false
+  when: sc_docker_present.rc == 0
+
+- name: crontabs
+  shell: |
+    set -o pipefail
+    for u in $(getent passwd | awk -F: '($7 !~ /nologin|false/) {print $1}'); do
+      out=$(crontab -l -u "$u" 2>/dev/null | grep -v '^#' | grep -v '^$')
+      [ -n "$out" ] && printf '%s:\n%s\n' "$u" "$out"
+    done
+  args:
+    executable: /bin/bash
+  register: sc_cron
+  changed_when: false
+  failed_when: false
+
+- name: sshd effective config (key settings only)
+  shell: |
+    set -o pipefail
+    sshd -T 2>/dev/null | grep -E '^(permitrootlogin|passwordauthentication|port)\b'
+  args:
+    executable: /bin/bash
+  register: sc_sshd
+  changed_when: false
+  failed_when: false
+
+- name: pending updates count
+  shell: >
+    {{ "dnf -q check-update 2>/dev/null | grep -vE '^(Last metadata|$)' | wc -l"
+       if ansible_os_family == 'RedHat'
+       else "apt list --upgradable 2>/dev/null | grep -v '^Listing' | wc -l" }}
+  register: sc_updates
+  changed_when: false
+  failed_when: false
+
+- name: ensure the local output directory exists
+  file:
+    path: "{{ server_scan_output_dir }}"
+    state: directory
+    mode: '0755'
+  delegate_to: localhost
+  become: false
+
+- name: render the HTML report
+  template:
+    src: report.html.j2
+    dest: "{{ server_scan_output_dir }}/{{ inventory_hostname }}-{{ ansible_date_time.date }}.html"
+    mode: '0644'
+  delegate_to: localhost
+  become: false
+
+- name: report the path
+  debug:
+    msg: "Report written to {{ server_scan_output_dir }}/{{ inventory_hostname }}-{{ ansible_date_time.date }}.html"

@@ -1,0 +1,6 @@
+[Unit]
+Description=Reboot if a package update needs it (auto_updates role)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/auto-updates-reboot-check.sh

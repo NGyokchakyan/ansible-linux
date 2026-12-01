@@ -1,0 +1,12 @@
+---
+# handlers file for openvpn
+
+- name: Restart openvpn
+  systemd:
+    name: "{{ openvpn_unit }}"
+    state: restarted
+    enabled: yes
+    daemon_reload: yes
+
+- name: Apply openvpn sysctl
+  command: sysctl -p /etc/sysctl.d/99-openvpn.conf

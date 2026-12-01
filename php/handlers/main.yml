@@ -1,0 +1,20 @@
+---
+# handlers file for php
+
+- block:
+  - name: Restart php-fpm RedHat
+    service:
+      name: php-fpm
+      state: restarted
+      enabled: yes
+      daemon_reload: yes
+  when: ansible_os_family == "RedHat"
+
+- block:
+  - name: Restart php-fpm Debian
+    service:
+      name: php8.4-fpm
+      state: restarted
+      enabled: yes
+      daemon_reload: yes
+  when: ansible_os_family == "Debian"

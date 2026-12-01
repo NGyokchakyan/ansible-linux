@@ -1,0 +1,7 @@
+---
+# defaults file for server_scan
+
+# Where the HTML report lands - on the control machine (this role delegates
+# the final render to localhost), not on the scanned host. Relative to
+# playbook_dir by default, so it's wherever you ran ansible-playbook from.
+server_scan_output_dir: "{{ playbook_dir }}/reports"

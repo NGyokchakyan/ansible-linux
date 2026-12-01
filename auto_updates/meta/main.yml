@@ -1,0 +1,17 @@
+galaxy_info:
+  author: NGyokchakyan
+  description: auto_updates
+  license: MIT
+  min_ansible_version: "2.14"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - jammy
+        - noble
+    - name: EL
+      versions:
+        - "9"
+        - "10"
+  galaxy_tags: []
+
+dependencies: []

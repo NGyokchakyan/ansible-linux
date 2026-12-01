@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily reboot-if-needed check (auto_updates role)
+
+[Timer]
+OnCalendar=*-*-* {{ auto_updates_reboot_time }}:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

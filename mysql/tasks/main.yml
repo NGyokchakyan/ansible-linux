@@ -1,0 +1,68 @@
+---
+# tasks file for mysql
+#
+# Alternative to the mariadb role - pick one. Both bind 3306 and use
+# /var/lib/mysql, so running both on the same host clashes; the check below
+# catches it before dnf/apt gets into a half-installed state.
+
+- name: gather installed package facts
+  package_facts:
+    manager: auto
+
+- name: fail if mariadb-server is already installed
+  fail:
+    msg: >-
+      mariadb-server is already installed on this host. mysql and mariadb
+      both bind 3306 and use /var/lib/mysql - pick one.
+  when: "'mariadb-server' in ansible_facts.packages"
+
+- block: #======RedHat======
+  # Rocky/RHEL 10 dropped dnf modularity: there is no plain "mysql-server",
+  # the stream is named in the package itself (mysql8.4-server).
+  # Rocky/RHEL 9 still has AppStream modularity and defaults the "mysql"
+  # module to the 8.0 stream, so 8.4 has to be enabled explicitly first.
+  - name: enable the mysql:8.4 module stream
+    shell: |
+      dnf -y module reset mysql
+      dnf -y module enable mysql:8.4
+    changed_when: true
+    when: ansible_distribution_major_version == "9"
+  - name: install mysql server
+    package:
+      name: "{{ 'mysql8.4-server' if ansible_distribution_major_version == '10' else 'mysql-server' }}"
+      state: latest
+  - name: mysql server config (localhost only)
+    template:
+      src: 99-ansible.cnf.j2
+      dest: /etc/my.cnf.d/99-ansible.cnf
+      mode: '0644'
+    notify:
+    - Restart mysql
+  - name: start and enable mysqld
+    service:
+      name: mysqld
+      state: started
+      enabled: yes
+  when: ansible_os_family == "RedHat"
+
+- block: #======Debian======
+  - name: install mysql server
+    apt:
+      name: mysql-server
+      state: latest
+      update_cache: yes
+    environment:
+      DEBIAN_FRONTEND: noninteractive
+  - name: mysql server config (localhost only)
+    template:
+      src: 99-ansible.cnf.j2
+      dest: /etc/mysql/mysql.conf.d/99-ansible.cnf
+      mode: '0644'
+    notify:
+    - Restart mysql
+  - name: start and enable mysql
+    service:
+      name: mysql
+      state: started
+      enabled: yes
+  when: ansible_os_family == "Debian"

@@ -1,0 +1,49 @@
+#!/bin/bash
+# auth-user-pass-verify script for OpenVPN (via-file mode)
+# psw-file format: username:$6$salt$hash  (SHA-512 crypt)
+# Security: certificate CN must match the username
+
+PASSFILE="/etc/openvpn/psw-file"
+LOG="/var/log/openvpn-auth.log"
+DATE=$(date '+%Y-%m-%d %H:%M:%S')
+
+fail() { echo "$DATE AUTH_FAIL $*" >> "$LOG"; exit 1; }
+ok()   { echo "$DATE AUTH_OK $U"   >> "$LOG"; exit 0; }
+
+# via-file: OpenVPN writes credentials to a temp file passed as $1
+# line 1 = username, line 2 = password
+TMPFILE="${1:-}"
+[[ -z "$TMPFILE" || ! -f "$TMPFILE" ]] && fail "no credentials file"
+
+U=$(sed -n '1p' "$TMPFILE")
+P=$(sed -n '2p' "$TMPFILE")
+CN="${common_name:-}"
+
+[[ -z "$U" || -z "$P" ]] && fail "empty credentials"
+
+# Only allow safe usernames — prevents injection
+[[ "$U" =~ ^[a-zA-Z0-9_-]+$ ]] || fail "invalid username format '$U'"
+
+# Certificate CN must match the login — prevents cross-client auth
+[[ "$CN" != "$U" ]] && fail "cert CN='$CN' != username='$U'"
+
+[[ ! -f "$PASSFILE" ]] && fail "no psw-file"
+
+# Read psw-file with while loop — exact string match
+stored_hash=""
+while IFS=: read -r file_user file_hash; do
+    if [[ "$file_user" == "$U" ]]; then
+        stored_hash="$file_hash"
+        break
+    fi
+done < "$PASSFILE"
+
+[[ -z "$stored_hash" ]] && fail "unknown user '$U'"
+
+salt=$(printf '%s' "$stored_hash" | cut -d'$' -f3)
+[[ -z "$salt" ]] && fail "corrupt hash for '$U'"
+
+computed=$(openssl passwd -6 -salt "$salt" "$P" 2>/dev/null) || fail "openssl error for '$U'"
+
+[[ "$computed" == "$stored_hash" ]] && ok
+fail "wrong password for '$U'"

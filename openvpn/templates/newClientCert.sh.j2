@@ -1,0 +1,67 @@
+#!/bin/bash
+set -euo pipefail
+
+[[ -z "${1:-}" ]] && { echo "Usage: $0 <client-name>"; exit 1; }
+
+CLIENT="$1"
+[[ "$CLIENT" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "Error: invalid client name '$CLIENT'"; exit 1; }
+
+EASY_RSA_LOC="/etc/openvpn/certs"
+
+cd "$EASY_RSA_LOC"
+./easyrsa build-client-full "$CLIENT" nopass
+
+mkdir -p /etc/openvpn/clients
+cat > "/etc/openvpn/clients/${CLIENT}.ovpn" <<EOF
+client
+nobind
+dev tun
+remote {{ vpn_server_address }} {{ vpn_port }} udp
+remote-cert-tls server
+resolv-retry infinite
+
+cipher AES-256-GCM
+auth SHA256
+tls-version-min 1.2
+tls-cipher TLS-ECDHE-RSA-WITH-AES-256-GCM-SHA384
+
+{% if vpn_auth_user_pass | bool %}
+auth-user-pass
+{% endif %}
+
+persist-key
+persist-tun
+keepalive 10 60
+explicit-exit-notify 1
+
+{% if vpn_client_drop_privileges | bool %}
+user nobody
+group {{ vpn_client_nobody_group }}
+{% endif %}
+
+{% if vpn_auth_user_pass | bool %}
+script-security 2
+up /usr/bin/update-systemd-resolved
+up-restart
+down /usr/bin/update-systemd-resolved
+down-pre
+{% endif %}
+
+verb 3
+
+<tls-crypt>
+$(cat ${EASY_RSA_LOC}/ta.key)
+</tls-crypt>
+<key>
+$(cat ${EASY_RSA_LOC}/pki/private/${CLIENT}.key)
+</key>
+<cert>
+$(cat ${EASY_RSA_LOC}/pki/issued/${CLIENT}.crt)
+</cert>
+<ca>
+$(cat ${EASY_RSA_LOC}/pki/ca.crt)
+</ca>
+EOF
+
+chmod 600 "/etc/openvpn/clients/${CLIENT}.ovpn"
+echo "Created: /etc/openvpn/clients/${CLIENT}.ovpn"

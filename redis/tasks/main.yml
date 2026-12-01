@@ -1,0 +1,109 @@
+---
+# tasks file for redis
+#
+# Minimal footprint, same spirit as mysql/mariadb: install the distro package
+# and only touch the handful of settings this role has an opinion about
+# (bind address, port, password), leaving the rest of the packaged config
+# (dir, logfile, persistence, memory policy, ...) alone.
+
+- block: #======RedHat======
+  - name: install the Remi release package
+    package:
+      name: "https://rpms.remirepo.net/enterprise/remi-release-{{ ansible_distribution_major_version }}.rpm"
+      state: present
+      disable_gpg_check: yes
+    when: redis_redhat_source == 'remi'
+  - name: enable the redis:remi-{{ redis_remi_stream }} module stream
+    # reset first, so a host already on another stream (or on the default
+    # one) switches cleanly; skipped when the stream is already enabled.
+    shell: |
+      set -e
+      if dnf -q module list --enabled redis 2>/dev/null | grep -q "remi-{{ redis_remi_stream }} \[e\]"; then
+        exit 0
+      fi
+      dnf -y module reset redis
+      dnf -y module enable redis:remi-{{ redis_remi_stream }}
+      echo CHANGED
+    register: redis_module
+    changed_when: "'CHANGED' in redis_module.stdout"
+    when: redis_redhat_source == 'remi'
+  - name: install redis
+    # allowerasing: replaces valkey / valkey-compat-redis if something pulled
+    # them in - they own the same binaries and the 6379 unit.
+    dnf:
+      name: "{{ redis_package_redhat }}"
+      state: present
+      allowerasing: "{{ redis_redhat_source == 'remi' }}"
+  when: ansible_os_family == "RedHat"
+
+- block: #======Debian======
+  - name: install redis
+    apt:
+      name: "{{ redis_package_debian }}"
+      state: present
+      update_cache: yes
+  when: ansible_os_family == "Debian"
+
+- name: set bind address
+  lineinfile:
+    path: "{{ redis_conf_path }}"
+    regexp: '^\s*bind\s+'
+    line: "bind {{ redis_bind }}"
+  notify:
+  - Restart redis RedHat
+  - Restart redis Debian
+
+- name: set port
+  lineinfile:
+    path: "{{ redis_conf_path }}"
+    regexp: '^\s*port\s+'
+    line: "port {{ redis_port }}"
+  notify:
+  - Restart redis RedHat
+  - Restart redis Debian
+
+- name: disable requirepass (no password configured)
+  lineinfile:
+    path: "{{ redis_conf_path }}"
+    regexp: '^\s*requirepass\s+'
+    line: "# requirepass disabled by ansible (redis role) - set redis_requirepass to enable"
+  when: redis_requirepass | length == 0
+  notify:
+  - Restart redis RedHat
+  - Restart redis Debian
+
+- name: set requirepass
+  lineinfile:
+    path: "{{ redis_conf_path }}"
+    regexp: '^\s*#?\s*requirepass\s+'
+    line: "requirepass {{ redis_requirepass }}"
+  when: redis_requirepass | length > 0
+  no_log: true
+  notify:
+  - Restart redis RedHat
+  - Restart redis Debian
+
+- name: set maxmemory and eviction policy
+  lineinfile:
+    path: "{{ redis_conf_path }}"
+    regexp: '^\s*#?\s*{{ item.key }}\s+'
+    line: "{{ item.key }} {{ item.value }}"
+  loop:
+    - { key: maxmemory, value: "{{ redis_maxmemory }}" }
+    - { key: maxmemory-policy, value: "{{ redis_maxmemory_policy }}" }
+    # Evict/expire/delete in a background thread instead of stalling clients
+    - { key: lazyfree-lazy-eviction, value: "yes" }
+    - { key: lazyfree-lazy-expire, value: "yes" }
+    - { key: lazyfree-lazy-server-del, value: "yes" }
+  loop_control:
+    label: "{{ item.key }}"
+  when: redis_maxmemory | length > 0
+  notify:
+  - Restart redis RedHat
+  - Restart redis Debian
+
+- name: start and enable redis
+  service:
+    name: "{{ redis_service_redhat if ansible_os_family == 'RedHat' else redis_service_debian }}"
+    state: started
+    enabled: yes
