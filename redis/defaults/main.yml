@@ -24,7 +24,10 @@ redis_conf_path: /etc/redis/redis.conf
 redis_bind: 127.0.0.1
 redis_port: 6379
 
-# Empty = no password (fine for bind=127.0.0.1, same-host clients only).
+# Set -> requirepass is written. Empty -> the role leaves requirepass alone:
+# an existing password stays, a fresh install stays without one (fine with
+# bind 127.0.0.1, same-host clients only). To remove a password, edit the
+# config by hand - the role never drops auth on its own.
 # Set to require AUTH; never put a real password in this file - pass it with
 # -e or a vaulted group_vars file instead.
 redis_requirepass: ""

@@ -45,9 +45,28 @@
     INSTALL_K3S_EXEC: "{{ k3s_extra_args }}"
     K3S_URL: "{{ k3s_server_url if k3s_role == 'agent' else '' }}"
     K3S_TOKEN: "{{ k3s_token if k3s_role == 'agent' else '' }}"
-    # Readable by non-root too - kubectl/helm/k9s still need KUBECONFIG
-    # pointed at it, see the profile.d script below.
-    K3S_KUBECONFIG_MODE: "0644"
+    K3S_KUBECONFIG_MODE: "{{ k3s_kubeconfig_mode }}"
+
+# The installer bakes the mode into k3s.service.env, and k3s rewrites
+# k3s.yaml with it on every start - so a host installed with 0644 stays
+# world-readable until the env file changes and k3s restarts.
+- name: keep the kubeconfig mode in the k3s service environment
+  lineinfile:
+    path: /etc/systemd/system/k3s.service.env
+    regexp: '^K3S_KUBECONFIG_MODE='
+    line: "K3S_KUBECONFIG_MODE='{{ k3s_kubeconfig_mode }}'"
+    create: no
+  register: k3s_env_mode
+  failed_when: false
+  when: k3s_role == "server"
+
+- name: restart k3s so it rewrites the kubeconfig with the new mode
+  service:
+    name: k3s
+    state: restarted
+  when:
+    - k3s_role == "server"
+    - k3s_env_mode is changed
 
 - name: wait for the API server to answer
   command: k3s kubectl get --raw=/readyz
@@ -56,6 +75,12 @@
   retries: 10
   delay: 6
   changed_when: false
+  when: k3s_role == "server"
+
+- name: kubeconfig permissions
+  file:
+    path: /etc/rancher/k3s/k3s.yaml
+    mode: "{{ k3s_kubeconfig_mode }}"
   when: k3s_role == "server"
 
 - name: export KUBECONFIG for interactive shells

@@ -134,14 +134,20 @@
     # EPEL and Remi both expect CodeReady Builder. RHEL 10 ships dnf5, where the
     # subcommand is `config-manager setopt`; the fallback covers dnf4.
     shell: |
+      if dnf -q repolist --enabled crb 2>/dev/null | grep -q '^crb'; then
+        exit 0
+      fi
       dnf -y config-manager setopt crb.enabled=1 \
         || dnf -y config-manager --set-enabled crb
-    changed_when: true
+      echo CHANGED
+    register: crb_enable
+    changed_when: "'CHANGED' in crb_enable.stdout"
   - name: install latest system updates
     package:
       name: '*'
       state: latest
       update_cache: yes
+    when: os_upgrade | bool
   - name: install common utilities
     package:
       name: "{{ packages_common }}"
@@ -251,6 +257,7 @@
   - name: install latest system updates
     apt:
       upgrade: dist
+    when: os_upgrade | bool
   - name: install common utilities
     apt:
       name: "{{ packages_common }}"

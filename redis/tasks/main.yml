@@ -7,11 +7,17 @@
 # (dir, logfile, persistence, memory policy, ...) alone.
 
 - block: #======RedHat======
+  # remi-release-<major> is signed with this key (checked: the issuer id in
+  # the package signature matches). Importing it first lets the release RPM
+  # itself be signature-checked instead of installed blind.
+  - name: import Remi's GPG key
+    rpm_key:
+      key: "https://rpms.remirepo.net/enterprise/{{ ansible_distribution_major_version }}/RPM-GPG-KEY-remi"
+      state: present
   - name: install the Remi release package
     package:
       name: "https://rpms.remirepo.net/enterprise/remi-release-{{ ansible_distribution_major_version }}.rpm"
       state: present
-      disable_gpg_check: yes
     when: redis_redhat_source == 'remi'
   - name: enable the redis:remi-{{ redis_remi_stream }} module stream
     # reset first, so a host already on another stream (or on the default
@@ -62,16 +68,9 @@
   - Restart redis RedHat
   - Restart redis Debian
 
-- name: disable requirepass (no password configured)
-  lineinfile:
-    path: "{{ redis_conf_path }}"
-    regexp: '^\s*requirepass\s+'
-    line: "# requirepass disabled by ansible (redis role) - set redis_requirepass to enable"
-  when: redis_requirepass | length == 0
-  notify:
-  - Restart redis RedHat
-  - Restart redis Debian
-
+# Only ever SETS a password. An empty redis_requirepass leaves whatever the
+# config already has - it used to comment out an existing requirepass, so a
+# rerun without the variable silently dropped auth on a protected Redis.
 - name: set requirepass
   lineinfile:
     path: "{{ redis_conf_path }}"

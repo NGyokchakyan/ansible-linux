@@ -28,11 +28,17 @@
   # (/etc/php.ini, /etc/php-fpm.d, service php-fpm). This is Remi's own
   # recommended way on EL 8/9/10 - EL10's remi-release has no per-version
   # remi-php84 repo at all.
+  # remi-release-<major> is signed with this key (checked: the issuer id in
+  # the package signature matches). Importing it first lets the release RPM
+  # itself be signature-checked instead of installed blind.
+  - name: import Remi's GPG key
+    rpm_key:
+      key: "https://rpms.remirepo.net/enterprise/{{ ansible_distribution_major_version }}/RPM-GPG-KEY-remi"
+      state: present
   - name: install the Remi release package
     package:
       name: "https://rpms.remirepo.net/enterprise/remi-release-{{ ansible_distribution_major_version }}.rpm"
       state: present
-      disable_gpg_check: yes
   - name: enable the php:remi-{{ php_remi_stream }} module stream
     # reset first so a host on the default (or another) stream switches
     # cleanly; skipped when the stream is already enabled.

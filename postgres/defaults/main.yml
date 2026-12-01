@@ -11,3 +11,8 @@
 postgres_packages_debian:
   - postgresql
   - postgresql-contrib
+
+# Major version on Rocky/RHEL, e.g. "18". Empty: keep the major already
+# installed on the host, or take the newest PGDG offers on a fresh host. The
+# role never moves an existing host to a new major - that is pg_upgrade.
+postgres_major_pin: ""

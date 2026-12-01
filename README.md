@@ -10,7 +10,8 @@ role, and an interactive launcher (`run.sh`) that asks only what it needs.
   IPv6, optional port knocking, kernel/network sysctl hardening, SELinux
   enforcing on Rocky/RHEL.
 - **Safe to re-run** – firewall changes roll back automatically if they cut the
-  connection, and every role is idempotent.
+  connection; a rerun does not upgrade the OS, jump a database to a new major,
+  or drop an existing Redis password.
 - **Both distro families** from the same tasks – no hardcoded versions or
   codenames.
 
@@ -26,6 +27,7 @@ role, and an interactive launcher (`run.sh`) that asks only what it needs.
 - [Port knocking](#port-knocking)
 - [Firewall](#firewall)
 - [SSH hardening](#ssh-hardening)
+- [Safety on existing servers](#safety-on-existing-servers)
 - [Persistent settings](#persistent-settings)
 - [Secrets](#secrets)
 - [Distribution notes](#distribution-notes)
@@ -218,6 +220,17 @@ or source routing (IPv4 and IPv6), `kptr_restrict=2`, `dmesg_restrict=1`,
 denials were logged since boot, in which case it stays permissive with a
 warning (`selinux_enforce: false` disables this).
 
+## Safety on existing servers
+
+| Behaviour | Default | Change with |
+|---|---|---|
+| Full OS upgrade (`dnf '*' latest` / `apt dist-upgrade`) | off – it restarts services and pulls new majors | `os_upgrade: true` |
+| PostgreSQL major on Rocky/RHEL | kept if one is installed; newest PGDG on a fresh host | `postgres_major_pin: "18"` |
+| Redis password | only ever set, never removed | `redis_requirepass` |
+| k3s admin kubeconfig | `0600`, root only | `k3s_kubeconfig_mode` |
+| SSH host keys | recorded on first connect, a changed key fails the run (`StrictHostKeyChecking=accept-new` in `ansible.cfg`) | – |
+| Repo packages (Remi, PGDG) | GPG key imported first, packages signature-checked | – |
+
 ## Persistent settings
 
 `run.sh` answers apply to one run. For settings a host should keep, use group
@@ -250,7 +263,7 @@ use `ansible_distribution_release`.
 
 | | Ubuntu / Debian | Rocky / RHEL 9–10 |
 |---|---|---|
-| Extra repos | ondrej PPA, nginx.org, download.docker.com, PGDG | EPEL + CRB, Remi, nginx.org, download.docker.com, PGDG |
+| Extra repos | ondrej PPA, nginx.org, download.docker.com (`ubuntu` or `debian`), PGDG | EPEL + CRB, Remi, nginx.org, download.docker.com, PGDG |
 | Firewall packages | `iptables`, `iptables-persistent` | `iptables-nft`, `iptables-nft-services` |
 | Ruleset files | `/etc/iptables/rules.v4`, `rules.v6` | `/etc/sysconfig/iptables`, `ip6tables` |
 | Disabled firewall | `ufw` | `firewalld` (stopped, disabled, masked) |
@@ -275,7 +288,8 @@ proxy vhost.
 - **mariadb** – `mariadb_skip_networking: true` for socket only (Docker
   containers then cannot reach it). Root keeps unix-socket auth – no password
   to store.
-- **redis** – Without `redis_maxmemory` Redis has no memory limit. For a cache
+- **redis** – An empty `redis_requirepass` leaves the current password alone.
+  Without `redis_maxmemory` Redis has no memory limit. For a cache
   set e.g. `1gb` (with `allkeys-lru`); if the instance also holds sessions or
   queues, use a separate one.
 - **fail2ban** – An `os_configure` firewall reload wipes fail2ban's chain until
@@ -284,7 +298,8 @@ proxy vhost.
 - **k3s** – Opens nothing in the firewall. Reach the API (6443) over the OpenVPN
   tunnel, which `os_configure` allows in full when `iptables_openvpn_rules` is
   on. `~/.kube/config` is a symlink to `/etc/rancher/k3s/k3s.yaml` for the users
-  in `k3s_kubeconfig_users` (default `root`).
+  in `k3s_kubeconfig_users` (default `root`). The kubeconfig is `0600` (it holds
+  cluster-admin credentials); give other users their own RBAC-limited one.
 - **server_scan** – A quick "what's on this box" snapshot (OS, resources,
   network, users, sudoers, services, Docker, cron, pending updates), not a
   forensic audit. The report goes to `reports/` on your machine; nothing is
@@ -305,7 +320,7 @@ most likely PHP extensions or a module stream.
 
 ```
 .
-├── ansible.cfg          # inventory = ./hosts, SSH ControlPersist for the whole run
+├── ansible.cfg          # inventory = ./hosts, SSH ControlPersist, host keys accept-new
 ├── hosts                # static inventory (empty)
 ├── run.sh               # interactive launcher
 ├── knock.sh             # port-knocking client, bash only

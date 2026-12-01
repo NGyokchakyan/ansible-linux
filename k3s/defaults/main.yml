@@ -20,9 +20,13 @@ k3s_extra_args: ""
 k3s_server_url: ""
 k3s_token: ""
 
+# /etc/rancher/k3s/k3s.yaml holds cluster-admin credentials. 0600 = root only;
+# 0644 would hand full control of the cluster to every local user and process.
+k3s_kubeconfig_mode: "0600"
+
 # Users that get ~/.kube/config -> /etc/rancher/k3s/k3s.yaml (server only),
-# so k9s/kubectl/helm work in any shell. A non-root user can read it only
-# while the kubeconfig itself is world-readable (K3S_KUBECONFIG_MODE).
+# so k9s/kubectl/helm work in any shell. With mode 0600 only root can read it:
+# give other users their own RBAC-limited kubeconfig instead of widening it.
 k3s_kubeconfig_users: [root]
 
 # k9s releases name their Linux tarball by this suffix - translate

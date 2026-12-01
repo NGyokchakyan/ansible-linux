@@ -6,11 +6,17 @@
 # both: whatever PGDG currently calls the current major.
 
 - block: #======RedHat======
+  # The repo RPM is signed with this key - import it first so the RPM is
+  # signature-checked rather than installed blind.
+  - name: import the PGDG GPG key
+    rpm_key:
+      key: https://download.postgresql.org/pub/repos/yum/keys/PGDG-RPM-GPG-KEY-RHEL
+      state: present
+
   - name: install the PGDG repo RPM
     package:
       name: "https://download.postgresql.org/pub/repos/yum/reporpms/EL-{{ ansible_distribution_major_version }}-{{ ansible_architecture }}/pgdg-redhat-repo-latest.noarch.rpm"
       state: present
-      disable_gpg_check: yes
 
   - name: make repoquery available
     # dnf4 (el9) needs the plugin; dnf5 (el10) ships repoquery built in and
@@ -32,9 +38,28 @@
     changed_when: false
     failed_when: pg_major_detect.stdout | trim | length == 0
 
+  # A host that already runs a major keeps it: installing a newer one next to
+  # it would start a second, empty cluster fighting the first for 5432, with
+  # no data migrated. A major upgrade is a deliberate pg_upgrade, not a rerun.
+  - name: look for an already installed postgresql server
+    shell: rpm -qa --qf '%{NAME}\n' 'postgresql[0-9]*-server' | grep -oE '[0-9]+' | sort -n | tail -1
+    register: pg_major_installed
+    changed_when: false
+
   - name: pick the postgresql major version
     set_fact:
-      postgres_major: "{{ pg_major_detect.stdout | trim }}"
+      postgres_major: >-
+        {{ postgres_major_pin if postgres_major_pin | string | length > 0
+           else (pg_major_installed.stdout | trim) if pg_major_installed.stdout | trim | length > 0
+           else (pg_major_detect.stdout | trim) }}
+
+  - name: report the chosen postgresql major
+    debug:
+      msg: >-
+        PostgreSQL {{ postgres_major }}
+        ({{ 'pinned' if postgres_major_pin | string | length > 0
+            else 'already installed - kept' if pg_major_installed.stdout | trim | length > 0
+            else 'newest in PGDG' }})
 
   - name: install postgresql server and contrib
     package:

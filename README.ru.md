@@ -11,7 +11,8 @@ Ansible-роли, которые приводят свежий сервер на
   IPv4 и IPv6, port knocking по желанию, sysctl-харденинг ядра и сети, SELinux
   enforcing на Rocky/RHEL.
 - **Можно запускать повторно**: изменения файрвола сами откатываются, если
-  обрывают соединение, все роли идемпотентны.
+  обрывают соединение; повторный прогон не обновляет ОС, не переводит базу на
+  новую major-версию и не снимает уже стоящий пароль Redis.
 - **Обе семьи дистрибутивов** в одних и тех же задачах, без захардкоженных
   версий и кодовых имён.
 
@@ -27,6 +28,7 @@ Ansible-роли, которые приводят свежий сервер на
 - [Port knocking](#port-knocking)
 - [Файрвол](#файрвол)
 - [Защита SSH](#защита-ssh)
+- [Безопасность на работающих серверах](#безопасность-на-работающих-серверах)
 - [Постоянные настройки](#постоянные-настройки)
 - [Секреты](#секреты)
 - [Особенности дистрибутивов](#особенности-дистрибутивов)
@@ -220,6 +222,17 @@ source routing (IPv4 и IPv6), `kptr_restrict=2`, `dmesg_restrict=1`,
 момента загрузки в логе были AVC-denials, он остаётся permissive с
 предупреждением (`selinux_enforce: false` отключает это).
 
+## Безопасность на работающих серверах
+
+| Поведение | По умолчанию | Как изменить |
+|---|---|---|
+| Полное обновление ОС (`dnf '*' latest` / `apt dist-upgrade`) | выключено: оно перезапускает сервисы и тянет новые major-версии | `os_upgrade: true` |
+| Major-версия PostgreSQL на Rocky/RHEL | если уже стоит, остаётся; на новом сервере — последняя из PGDG | `postgres_major_pin: "18"` |
+| Пароль Redis | только устанавливается, никогда не снимается | `redis_requirepass` |
+| kubeconfig администратора k3s | `0600`, только root | `k3s_kubeconfig_mode` |
+| Ключи хостов SSH | запоминаются при первом подключении, при подмене прогон падает (`StrictHostKeyChecking=accept-new` в `ansible.cfg`) | – |
+| Пакеты-репозитории (Remi, PGDG) | сначала импортируется GPG-ключ, подпись пакетов проверяется | – |
+
 ## Постоянные настройки
 
 Ответы `run.sh` действуют на один запуск. Для настроек, которые хост должен
@@ -254,7 +267,7 @@ redis_maxmemory: 1gb
 
 | | Ubuntu / Debian | Rocky / RHEL 9–10 |
 |---|---|---|
-| Доп. репозитории | ondrej PPA, nginx.org, download.docker.com, PGDG | EPEL + CRB, Remi, nginx.org, download.docker.com, PGDG |
+| Доп. репозитории | ondrej PPA, nginx.org, download.docker.com (`ubuntu` или `debian`), PGDG | EPEL + CRB, Remi, nginx.org, download.docker.com, PGDG |
 | Пакеты файрвола | `iptables`, `iptables-persistent` | `iptables-nft`, `iptables-nft-services` |
 | Файлы правил | `/etc/iptables/rules.v4`, `rules.v6` | `/etc/sysconfig/iptables`, `ip6tables` |
 | Отключаемый файрвол | `ufw` | `firewalld` (остановлен, выключен, замаскирован) |
@@ -279,7 +292,8 @@ redis_maxmemory: 1gb
 - **mariadb**: `mariadb_skip_networking: true` — только сокет (тогда
   Docker-контейнеры до базы не достучатся). Root остаётся с unix-socket
   авторизацией, пароль хранить не нужно.
-- **redis**: без `redis_maxmemory` у Redis нет лимита памяти. Для кеша задайте,
+- **redis**: пустой `redis_requirepass` не трогает текущий пароль. Без
+  `redis_maxmemory` у Redis нет лимита памяти. Для кеша задайте,
   например, `1gb` (с `allkeys-lru`); если в том же экземпляре сессии или
   очереди, используйте отдельный.
 - **fail2ban**: перезагрузка файрвола из `os_configure` стирает цепочку
@@ -289,7 +303,8 @@ redis_maxmemory: 1gb
   OpenVPN: `os_configure` пропускает его целиком, когда включён
   `iptables_openvpn_rules`. `~/.kube/config` — симлинк на
   `/etc/rancher/k3s/k3s.yaml` для пользователей из `k3s_kubeconfig_users`
-  (по умолчанию `root`).
+  (по умолчанию `root`). У kubeconfig права `0600` (в нём права администратора
+  кластера); другим пользователям выдавайте свой kubeconfig с ограничениями RBAC.
 - **server_scan**: быстрый снимок «что стоит на сервере» (ОС, ресурсы, сеть,
   пользователи, sudoers, службы, Docker, cron, ожидающие обновления), а не
   криминалистический аудит. Отчёт ложится в `reports/` на вашей машине; на
@@ -310,7 +325,7 @@ redis_maxmemory: 1gb
 
 ```
 .
-├── ansible.cfg          # inventory = ./hosts, SSH ControlPersist на весь прогон
+├── ansible.cfg          # inventory = ./hosts, SSH ControlPersist, ключи хостов accept-new
 ├── hosts                # статический inventory (пустой)
 ├── run.sh               # интерактивный запускатор
 ├── knock.sh             # клиент port knocking, только bash
