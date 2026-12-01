@@ -1,0 +1,28 @@
+---
+extends: default
+
+rules:
+  # Long comments and Jinja expressions read better unwrapped.
+  line-length:
+    max: 200
+    level: warning
+  # The repo uses yes/no as well as true/false.
+  truthy:
+    allowed-values: ["true", "false", "yes", "no"]
+    check-keys: false
+  # `{ role: x, when: y }` in site.yml
+  braces:
+    max-spaces-inside: 1
+  # Tasks inside a `block:` are indented 2, the rest of the repo too.
+  indentation:
+    spaces: 2
+    indent-sequences: whatever
+  # `- block: #======RedHat======` section markers
+  comments:
+    min-spaces-from-content: 1
+    require-starting-space: false
+  comments-indentation: disable
+  document-start: disable
+  # site.yml lines its role table up in columns.
+  commas:
+    max-spaces-after: -1

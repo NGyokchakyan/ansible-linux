@@ -1,14 +1,16 @@
 ---
 # handlers file for redis
 
-- block:
+- name: RedHat
+  block:
   - name: Restart redis RedHat
     service:
       name: "{{ redis_service_redhat }}"
       state: restarted
   when: ansible_os_family == "RedHat"
 
-- block:
+- name: Debian
+  block:
   - name: Restart redis Debian
     service:
       name: "{{ redis_service_debian }}"

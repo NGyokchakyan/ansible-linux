@@ -6,30 +6,36 @@
 # (bind address, port, password), leaving the rest of the packaged config
 # (dir, logfile, persistence, memory policy, ...) alone.
 
-- block: #======RedHat======
+- name: RedHat
+
+  block:
   # remi-release-<major> is signed with this key (checked: the issuer id in
   # the package signature matches). Importing it first lets the release RPM
   # itself be signature-checked instead of installed blind.
   - name: import Remi's GPG key
     rpm_key:
       key: "https://rpms.remirepo.net/enterprise/{{ ansible_distribution_major_version }}/RPM-GPG-KEY-remi"
+      fingerprint: "{{ remi_gpg_fingerprints[ansible_distribution_major_version | string] }}"
       state: present
   - name: install the Remi release package
     package:
       name: "https://rpms.remirepo.net/enterprise/remi-release-{{ ansible_distribution_major_version }}.rpm"
       state: present
     when: redis_redhat_source == 'remi'
-  - name: enable the redis:remi-{{ redis_remi_stream }} module stream
+  - name: enable the Remi module stream redis:remi-{{ redis_remi_stream }}
     # reset first, so a host already on another stream (or on the default
     # one) switches cleanly; skipped when the stream is already enabled.
     shell: |
       set -e
-      if dnf -q module list --enabled redis 2>/dev/null | grep -q "remi-{{ redis_remi_stream }} \[e\]"; then
+      set -o pipefail
+      if dnf -q module list --enabled redis 2>/dev/null | grep "remi-{{ redis_remi_stream }} \[e\]" >/dev/null; then
         exit 0
       fi
       dnf -y module reset redis
       dnf -y module enable redis:remi-{{ redis_remi_stream }}
       echo CHANGED
+    args:
+      executable: /bin/bash
     register: redis_module
     changed_when: "'CHANGED' in redis_module.stdout"
     when: redis_redhat_source == 'remi'
@@ -42,13 +48,35 @@
       allowerasing: "{{ redis_redhat_source == 'remi' }}"
   when: ansible_os_family == "RedHat"
 
-- block: #======Debian======
+- name: Debian
+
+  block:
   - name: install redis
     apt:
       name: "{{ redis_package_debian }}"
       state: present
       update_cache: yes
   when: ansible_os_family == "Debian"
+
+# Redis without a password on a reachable interface is an open database
+# (and a classic way into the host via CONFIG SET dir/dbfilename). A password
+# already in the config counts - the role never removes one.
+- name: look for a password already in the redis config
+  command: grep -Eq '^[[:space:]]*requirepass[[:space:]]+[^[:space:]]' {{ redis_conf_path }}
+  register: redis_conf_auth
+  changed_when: false
+  failed_when: false
+  when: redis_bind.split() | reject('in', ['127.0.0.1', '::1', 'localhost', '-::1']) | list | length > 0
+
+- name: refuse to expose redis without a password
+  assert:
+    that: redis_requirepass | length > 0 or redis_conf_auth.rc == 0
+    fail_msg: >-
+      redis_bind ({{ redis_bind }}) listens beyond localhost and no password is
+      set - neither redis_requirepass nor a requirepass line in
+      {{ redis_conf_path }}. Set redis_requirepass (via -e or vault), or keep
+      redis_bind on 127.0.0.1.
+  when: redis_conf_auth is not skipped
 
 - name: set bind address
   lineinfile:

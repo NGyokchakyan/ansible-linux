@@ -16,7 +16,9 @@
       both bind 3306 and use /var/lib/mysql - pick one.
   when: "'mariadb-server' in ansible_facts.packages"
 
-- block: #======RedHat======
+- name: RedHat
+
+  block:
   # Rocky/RHEL 10 dropped dnf modularity: there is no plain "mysql-server",
   # the stream is named in the package itself (mysql8.4-server).
   # Rocky/RHEL 9 still has AppStream modularity and defaults the "mysql"
@@ -30,7 +32,7 @@
   - name: install mysql server
     package:
       name: "{{ 'mysql8.4-server' if ansible_distribution_major_version == '10' else 'mysql-server' }}"
-      state: latest
+      state: present
   - name: mysql server config (localhost only)
     template:
       src: 99-ansible.cnf.j2
@@ -45,11 +47,13 @@
       enabled: yes
   when: ansible_os_family == "RedHat"
 
-- block: #======Debian======
+- name: Debian
+
+  block:
   - name: install mysql server
     apt:
       name: mysql-server
-      state: latest
+      state: present
       update_cache: yes
     environment:
       DEBIAN_FRONTEND: noninteractive

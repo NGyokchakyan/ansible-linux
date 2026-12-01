@@ -1,7 +1,9 @@
 ---
 # tasks file for docker
 
-- block: #======RedHat======
+- name: RedHat
+
+  block:
   - name: add docker ce repository
     yum_repository:
       name: docker-ce-stable
@@ -18,7 +20,9 @@
     - iptables save RedHat
   when: ansible_os_family == "RedHat"
 
-- block: #======Debian======
+- name: Debian
+
+  block:
   - name: docker dependencies install
     apt:
       name: ['ca-certificates', 'curl', 'gnupg']

@@ -1,5 +1,7 @@
 # ansible-linux
 
+[![lint](https://github.com/NGyokchakyan/ansible-linux/actions/workflows/lint.yml/badge.svg)](https://github.com/NGyokchakyan/ansible-linux/actions/workflows/lint.yml)
+
 [English](README.md) | **Русский**
 
 Ansible-роли, которые приводят свежий сервер на **Ubuntu/Debian** или
@@ -43,9 +45,9 @@ Ansible-роли, которые приводят свежий сервер на
 **Управляющая машина** (где запускается Ansible):
 
 - `ansible-core` 2.14 или новее
-- коллекции `community.general` и `ansible.posix`
+- коллекции из `requirements.yml` (`community.general`, `ansible.posix`)
   ```bash
-  ansible-galaxy collection install community.general ansible.posix
+  ansible-galaxy collection install -r requirements.yml
   ```
 - `bash`, `python3`, `ssh`; `sshpass` нужен, только если входите по паролю
 
@@ -227,11 +229,12 @@ source routing (IPv4 и IPv6), `kptr_restrict=2`, `dmesg_restrict=1`,
 | Поведение | По умолчанию | Как изменить |
 |---|---|---|
 | Полное обновление ОС (`dnf '*' latest` / `apt dist-upgrade`) | выключено: оно перезапускает сервисы и тянет новые major-версии | `os_upgrade: true` |
-| Major-версия PostgreSQL на Rocky/RHEL | если уже стоит, остаётся; на новом сервере — последняя из PGDG | `postgres_major_pin: "18"` |
-| Пароль Redis | только устанавливается, никогда не снимается | `redis_requirepass` |
+| Major-версия PostgreSQL (обе семьи) | если уже стоит, остаётся; на новом сервере — последняя из PGDG. Закреплённая версия, отличная от установленной, останавливает прогон | `postgres_major_pin: "18"`, `postgres_allow_major_change: true` |
+| Пароль Redis | только устанавливается, никогда не снимается; `redis_bind` не на localhost без пароля останавливает прогон | `redis_requirepass` |
+| Версии пакетов | ставятся один раз, повторный прогон их не обновляет (`state: present`) | `os_upgrade` / `auto_updates` |
 | kubeconfig администратора k3s | `0600`, только root | `k3s_kubeconfig_mode` |
 | Ключи хостов SSH | запоминаются при первом подключении, при подмене прогон падает (`StrictHostKeyChecking=accept-new` в `ansible.cfg`) | – |
-| Пакеты-репозитории (Remi, PGDG) | сначала импортируется GPG-ключ, подпись пакетов проверяется | – |
+| Пакеты-репозитории (Remi, PGDG) | GPG-ключ сверяется с зашитым отпечатком и импортируется; подпись пакетов проверяется | – |
 
 ## Постоянные настройки
 
@@ -316,6 +319,7 @@ redis_maxmemory: 1gb
 |---|---|
 | Rocky Linux 10 | Запускалось на живом сервере: `os_configure`, `nginx`, `mysql`, `postgres`, `redis`, `k3s`, `server_scan` |
 | Ubuntu 24.04 | `server_scan` запускался на живом сервере (найденный там баг с `pipefail` в dash исправлен) |
+| Каждый push (GitHub Actions) | `yamllint --strict`, ShellCheck, `ansible-playbook --syntax-check`, `ansible-lint` (профиль production) |
 | Всё остальное | Только проверка синтаксиса и рендер шаблонов |
 
 На выпуске дистрибутива, где роли ещё не запускались, возможно, придётся
@@ -330,6 +334,8 @@ redis_maxmemory: 1gb
 ├── run.sh               # интерактивный запускатор
 ├── knock.sh             # клиент port knocking, только bash
 ├── site.yml             # несколько ролей за один прогон, каждая включается install_<роль>
+├── requirements.yml     # коллекции Ansible
+├── .ansible-lint .yamllint .github/workflows/lint.yml   # CI
 ├── <роль>.yml           # по одному плейбуку на роль
 └── <роль>/              # defaults handlers meta tasks templates tests vars
 ```

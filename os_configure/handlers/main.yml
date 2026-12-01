@@ -1,7 +1,8 @@
 ---
 # handlers file for os_configure
 
-- block:
+- name: RedHat
+  block:
   # Same self-healing restore as the Debian block below, not a plain
   # `service: restarted` - a bad ruleset here used to have no rollback.
   - name: Restart iptables RedHat
@@ -25,7 +26,8 @@
       daemon_reload: yes
   when: ansible_os_family == "RedHat"
 
-- block:
+- name: Debian
+  block:
   # iptables_state restores without dropping the connection Ansible is running
   # over, which a plain `iptables-restore` of a DROP-policy ruleset can do.
   - name: Restart iptables Debian

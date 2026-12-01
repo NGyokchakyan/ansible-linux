@@ -125,7 +125,9 @@
     - allowed_ssh_v4 | length == 0
     - allowed_ssh_v6 | length == 0
 
-- block: #======RedHat======
+- name: RedHat
+
+  block:
   - name: update dnf
     package:
       name: epel-release
@@ -134,16 +136,19 @@
     # EPEL and Remi both expect CodeReady Builder. RHEL 10 ships dnf5, where the
     # subcommand is `config-manager setopt`; the fallback covers dnf4.
     shell: |
-      if dnf -q repolist --enabled crb 2>/dev/null | grep -q '^crb'; then
+      set -o pipefail
+      if dnf -q repolist --enabled crb 2>/dev/null | grep '^crb' >/dev/null; then
         exit 0
       fi
       dnf -y config-manager setopt crb.enabled=1 \
         || dnf -y config-manager --set-enabled crb
       echo CHANGED
+    args:
+      executable: /bin/bash
     register: crb_enable
     changed_when: "'CHANGED' in crb_enable.stdout"
   - name: install latest system updates
-    package:
+    package:  # noqa: package-latest - the whole point, and gated on os_upgrade
       name: '*'
       state: latest
       update_cache: yes
@@ -176,7 +181,11 @@
   - name: look for AVC denials since boot
     # In permissive mode these are logged, not enforced - each one is
     # something that would break the moment enforcing goes on.
-    shell: ausearch -m avc -ts boot 2>/dev/null | grep -c 'type=AVC' || true
+    shell: |
+      set -o pipefail
+      ausearch -m avc -ts boot 2>/dev/null | grep -c 'type=AVC' || true
+    args:
+      executable: /bin/bash
     register: selinux_avc_count
     changed_when: false
     when:
@@ -216,7 +225,8 @@
       state: stopped
       enabled: false
       masked: true
-    ignore_errors: true
+    # absent on minimal images - nothing to disable then
+    failed_when: false
   - name: install iptables
     # RHEL 10 still ships the iptables CLI, as the nft-backed build in
     # AppStream. iptables-nft-services provides iptables.service, the
@@ -249,7 +259,9 @@
     - Restart ip6tables RedHat
   when: ansible_os_family == "RedHat"
 
-- block: #======Debian======
+- name: Debian
+
+  block:
   - name: update apt
     apt:
       update_cache: yes
@@ -267,7 +279,8 @@
       name: ufw
       state: stopped
       enabled: false
-    ignore_errors: true
+    # absent on minimal images - nothing to disable then
+    failed_when: false
   - name: install iptables
     apt:
       name: ['iptables', 'iptables-persistent']

@@ -12,7 +12,11 @@ postgres_packages_debian:
   - postgresql
   - postgresql-contrib
 
-# Major version on Rocky/RHEL, e.g. "18". Empty: keep the major already
+# Major version, e.g. "18" (both families). Empty: keep the major already
 # installed on the host, or take the newest PGDG offers on a fresh host. The
 # role never moves an existing host to a new major - that is pg_upgrade.
 postgres_major_pin: ""
+
+# A pin that differs from the major already installed fails the run (a second,
+# empty cluster is not an upgrade). true = install it side by side anyway.
+postgres_allow_major_change: false

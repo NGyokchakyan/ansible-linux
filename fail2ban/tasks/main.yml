@@ -10,7 +10,9 @@
 # `systemctl restart fail2ban` puts them back). If that gap matters, restart
 # fail2ban right after an os_configure run.
 
-- block: #======RedHat======
+- name: RedHat
+
+  block:
   - name: install fail2ban
     # fail2ban-systemd ships the journal backend fail2ban needs for the
     # sshd jail's backend=systemd below - EPEL (os_configure enables it).
@@ -19,7 +21,9 @@
       state: present
   when: ansible_os_family == "RedHat"
 
-- block: #======Debian======
+- name: Debian
+
+  block:
   - name: install fail2ban
     apt:
       name: fail2ban

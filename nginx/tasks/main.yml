@@ -11,7 +11,9 @@
   include_vars: "{{ playbook_dir }}/os_configure/vars/main.yml"
   when: allowed_http_v4 is not defined
 
-- block: #======RedHat======
+- name: RedHat
+
+  block:
   - name: add nginx mainline repository
     yum_repository:
       name: nginx-mainline
@@ -26,7 +28,7 @@
   - name: install nginx
     package:
       name: nginx
-      state: latest
+      state: present
   - name: install SELinux management tools
     package:
       name: policycoreutils-python-utils
@@ -41,12 +43,15 @@
     failed_when: false
   - name: allow nginx to make outbound connections
     command: setsebool -P httpd_can_network_connect on
+    changed_when: true
     when:
       - httpd_bool.rc == 0
       - "'--> off' in httpd_bool.stdout"
   when: ansible_os_family == "RedHat"
 
-- block: #======Debian======
+- name: Debian
+
+  block:
   - name: create /etc/apt/keyrings
     file:
       path: /etc/apt/keyrings
@@ -69,7 +74,7 @@
   - name: install nginx
     apt:
       name: nginx
-      state: latest
+      state: present
       update_cache: yes
   when: ansible_os_family == "Debian"
 
@@ -113,7 +118,8 @@
 # ---------- optional: /opt/certs + symlinks (nginx_certs_dir) ----------
 # Placeholder pem files in /opt/certs, linked into /etc/nginx/certs, for certs
 # that are dropped in from outside (a CI deploy, a wildcard cert copied over).
-- block:
+- name: optional /opt/certs with symlinks into /etc/nginx/certs
+  block:
   - name: create /opt/certs
     file:
       path: /opt/certs
@@ -125,9 +131,14 @@
   # - so nginx under enforcing reads both locations alike, and the label
   # survives a relabel and a policy update.
   - name: label /opt/certs as TLS certificate storage for SELinux
+    # -C lists local customisations only; plain grep (not -q) reads all of
+    # its input, so pipefail cannot trip on semanage getting SIGPIPE.
     shell: |
-      semanage fcontext -l | grep -q '^/opt/certs(/\.\*)?' \
+      set -o pipefail
+      semanage fcontext -l -C | grep '^/opt/certs(/\.\*)?' >/dev/null \
         || { semanage fcontext -a -t cert_t '/opt/certs(/.*)?' && echo CHANGED; }
+    args:
+      executable: /bin/bash
     register: nginx_certs_fcontext
     changed_when: "'CHANGED' in nginx_certs_fcontext.stdout"
     when:
@@ -172,7 +183,8 @@
   when: nginx_certs_dir | bool
 
 # ---------- optional: vhost + certbot (domain) ----------
-- block:
+- name: optional vhost and Let's Encrypt certificate
+  block:
   - name: check if vhost config exists
     stat:
       path: /etc/nginx/conf.d/{{ domain }}.conf

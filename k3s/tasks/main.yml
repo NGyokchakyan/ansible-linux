@@ -46,19 +46,30 @@
     K3S_URL: "{{ k3s_server_url if k3s_role == 'agent' else '' }}"
     K3S_TOKEN: "{{ k3s_token if k3s_role == 'agent' else '' }}"
     K3S_KUBECONFIG_MODE: "{{ k3s_kubeconfig_mode }}"
+  # The agent join token is in this task's environment - keep it out of the
+  # output (-v, or the error dump on a failed install).
+  no_log: "{{ k3s_role == 'agent' }}"
 
 # The installer bakes the mode into k3s.service.env, and k3s rewrites
 # k3s.yaml with it on every start - so a host installed with 0644 stays
 # world-readable until the env file changes and k3s restarts.
+- name: look for the k3s service environment file
+  stat:
+    path: /etc/systemd/system/k3s.service.env
+  register: k3s_env_file
+  when: k3s_role == "server"
+
+# No failed_when: a failure here must stop the run - otherwise the next k3s
+# restart rewrites k3s.yaml with the old (world-readable) mode.
 - name: keep the kubeconfig mode in the k3s service environment
   lineinfile:
     path: /etc/systemd/system/k3s.service.env
     regexp: '^K3S_KUBECONFIG_MODE='
     line: "K3S_KUBECONFIG_MODE='{{ k3s_kubeconfig_mode }}'"
-    create: no
   register: k3s_env_mode
-  failed_when: false
-  when: k3s_role == "server"
+  when:
+    - k3s_role == "server"
+    - k3s_env_file.stat.exists
 
 - name: restart k3s so it rewrites the kubeconfig with the new mode
   service:

@@ -10,3 +10,4 @@
 
 - name: Apply openvpn sysctl
   command: sysctl -p /etc/sysctl.d/99-openvpn.conf
+  changed_when: true

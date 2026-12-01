@@ -1,5 +1,7 @@
 # ansible-linux
 
+[![lint](https://github.com/NGyokchakyan/ansible-linux/actions/workflows/lint.yml/badge.svg)](https://github.com/NGyokchakyan/ansible-linux/actions/workflows/lint.yml)
+
 **English** | [Русский](README.ru.md)
 
 Ansible roles that take a fresh **Ubuntu/Debian** or **Rocky Linux / RHEL 9–10**
@@ -42,9 +44,9 @@ role, and an interactive launcher (`run.sh`) that asks only what it needs.
 **Control machine** (where you run Ansible):
 
 - `ansible-core` 2.14 or newer
-- collections: `community.general`, `ansible.posix`
+- collections from `requirements.yml` (`community.general`, `ansible.posix`)
   ```bash
-  ansible-galaxy collection install community.general ansible.posix
+  ansible-galaxy collection install -r requirements.yml
   ```
 - `bash`, `python3`, `ssh`; `sshpass` only if you log in with a password
 
@@ -225,11 +227,12 @@ warning (`selinux_enforce: false` disables this).
 | Behaviour | Default | Change with |
 |---|---|---|
 | Full OS upgrade (`dnf '*' latest` / `apt dist-upgrade`) | off – it restarts services and pulls new majors | `os_upgrade: true` |
-| PostgreSQL major on Rocky/RHEL | kept if one is installed; newest PGDG on a fresh host | `postgres_major_pin: "18"` |
-| Redis password | only ever set, never removed | `redis_requirepass` |
+| PostgreSQL major (both families) | kept if one is installed; newest PGDG on a fresh host. A pin that differs from the installed major stops the run | `postgres_major_pin: "18"`, `postgres_allow_major_change: true` |
+| Redis password | only ever set, never removed; a non-localhost `redis_bind` with no password stops the run | `redis_requirepass` |
+| Package versions | installed once, not upgraded on rerun (`state: present`) | `os_upgrade` / `auto_updates` |
 | k3s admin kubeconfig | `0600`, root only | `k3s_kubeconfig_mode` |
 | SSH host keys | recorded on first connect, a changed key fails the run (`StrictHostKeyChecking=accept-new` in `ansible.cfg`) | – |
-| Repo packages (Remi, PGDG) | GPG key imported first, packages signature-checked | – |
+| Repo packages (Remi, PGDG) | GPG key checked against a pinned fingerprint, then imported; packages signature-checked | – |
 
 ## Persistent settings
 
@@ -311,6 +314,7 @@ proxy vhost.
 |---|---|
 | Rocky Linux 10 | Run against a live host: `os_configure`, `nginx`, `mysql`, `postgres`, `redis`, `k3s`, `server_scan` |
 | Ubuntu 24.04 | `server_scan` run against a live host (the dash `pipefail` bug found there is fixed) |
+| Every push (GitHub Actions) | `yamllint --strict`, ShellCheck, `ansible-playbook --syntax-check`, `ansible-lint` (production profile) |
 | Everything else | Syntax check and template rendering only |
 
 Expect to adjust a package name on a distro release that has not been run yet –
@@ -325,6 +329,8 @@ most likely PHP extensions or a module stream.
 ├── run.sh               # interactive launcher
 ├── knock.sh             # port-knocking client, bash only
 ├── site.yml             # several roles in one run, each gated by install_<role>
+├── requirements.yml     # Ansible collections
+├── .ansible-lint .yamllint .github/workflows/lint.yml   # CI
 ├── <role>.yml           # one playbook per role
 └── <role>/              # defaults handlers meta tasks templates tests vars
 ```

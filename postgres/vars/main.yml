@@ -1,2 +1,6 @@
 ---
 # vars file for postgres
+
+# Fingerprint of PGDG's RPM signing key (checked against the issuer in the
+# pgdg-redhat-repo package signature). rpm_key refuses a key that differs.
+pgdg_gpg_fingerprint: "D4BF08AE67A0B4C7A1DBCCD240BCA2B408B40D20"

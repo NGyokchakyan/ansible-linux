@@ -17,11 +17,13 @@
       mysql and mariadb both bind 3306 and use /var/lib/mysql - pick one.
   when: ansible_facts.packages.keys() | select('match', '^mysql.*-server$') | list | length > 0
 
-- block: #======RedHat======
+- name: RedHat
+
+  block:
   - name: install mariadb server
     package:
       name: mariadb-server
-      state: latest
+      state: present
   - name: start and enable mariadb
     service:
       name: mariadb
@@ -29,11 +31,13 @@
       enabled: yes
   when: ansible_os_family == "RedHat"
 
-- block: #======Debian======
+- name: Debian
+
+  block:
   - name: install mariadb server
     apt:
       name: mariadb-server
-      state: latest
+      state: present
       update_cache: yes
     environment:
       DEBIAN_FRONTEND: noninteractive

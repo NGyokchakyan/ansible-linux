@@ -4,7 +4,9 @@
 # This role installs and configures the daemon and its PKI. The matching
 # firewall rules live in os_configure, behind iptables_openvpn_rules.
 
-- block: #======RedHat======
+- name: RedHat
+
+  block:
   # openvpn and easy-rsa come from EPEL, which os_configure enables.
   - name: install openvpn and dependencies
     package:
@@ -29,7 +31,9 @@
     when: vpn_port | int != 1194
   when: ansible_os_family == "RedHat"
 
-- block: #======Debian======
+- name: Debian
+
+  block:
   - name: install openvpn and dependencies
     apt:
       name: ['easy-rsa', 'openvpn', 'iptables-persistent']

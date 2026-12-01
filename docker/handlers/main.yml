@@ -6,14 +6,16 @@
 # boot-time ruleset here - otherwise the next reboot restores the file
 # os_configure wrote and containers come up without connectivity.
 
-- block:
+- name: RedHat
+  block:
   - name: iptables save RedHat
     community.general.iptables_state:
       state: saved
       path: /etc/sysconfig/iptables
   when: ansible_os_family == "RedHat"
 
-- block:
+- name: Debian
+  block:
   - name: iptables save Debian
     community.general.iptables_state:
       state: saved

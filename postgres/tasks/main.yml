@@ -5,12 +5,15 @@
 # (usually older) postgresql package, so "latest" means the same thing on
 # both: whatever PGDG currently calls the current major.
 
-- block: #======RedHat======
+- name: RedHat
+
+  block:
   # The repo RPM is signed with this key - import it first so the RPM is
   # signature-checked rather than installed blind.
   - name: import the PGDG GPG key
     rpm_key:
       key: https://download.postgresql.org/pub/repos/yum/keys/PGDG-RPM-GPG-KEY-RHEL
+      fingerprint: "{{ pgdg_gpg_fingerprint }}"
       state: present
 
   - name: install the PGDG repo RPM
@@ -42,9 +45,17 @@
   # it would start a second, empty cluster fighting the first for 5432, with
   # no data migrated. A major upgrade is a deliberate pg_upgrade, not a rerun.
   - name: look for an already installed postgresql server
-    shell: rpm -qa --qf '%{NAME}\n' 'postgresql[0-9]*-server' | grep -oE '[0-9]+' | sort -n | tail -1
+    shell: |
+      set -o pipefail
+      rpm -qa --qf '%{NAME}\n' 'postgresql[0-9]*-server' | { grep -oE '[0-9]+' || true; } | sort -n | tail -1
+    args:
+      executable: /bin/bash
     register: pg_major_installed
     changed_when: false
+
+  - name: note the installed major
+    set_fact:
+      pg_installed_major: "{{ pg_major_installed.stdout | trim }}"
 
   - name: pick the postgresql major version
     set_fact:
@@ -61,6 +72,19 @@
             else 'already installed - kept' if pg_major_installed.stdout | trim | length > 0
             else 'newest in PGDG' }})
 
+  - name: refuse to install a second postgresql major next to the running one
+    assert:
+      that: >-
+        pg_installed_major | length == 0
+        or pg_installed_major == postgres_major | string
+        or postgres_allow_major_change | bool
+      fail_msg: >-
+        PostgreSQL {{ pg_installed_major }} is installed, but this run would
+        install {{ postgres_major }} (postgres_major_pin). That starts a second,
+        empty cluster - your data stays in {{ pg_installed_major }}. Upgrade with
+        pg_upgrade first, or set postgres_allow_major_change: true if a second
+        major side by side is really what you want.
+
   - name: install postgresql server and contrib
     package:
       name:
@@ -75,6 +99,7 @@
 
   - name: initialise the database cluster
     command: "/usr/pgsql-{{ postgres_major }}/bin/postgresql-{{ postgres_major }}-setup initdb"
+    changed_when: true
     when: not pg_data.stat.exists
 
   - name: start and enable postgresql
@@ -84,7 +109,9 @@
       enabled: yes
   when: ansible_os_family == "RedHat"
 
-- block: #======Debian======
+- name: Debian
+
+  block:
   - name: install PGDG prerequisites
     apt:
       name: ['curl', 'ca-certificates', 'gnupg']
@@ -109,10 +136,44 @@
       state: present
       filename: pgdg
       update_cache: yes
+  # Same rule as on RedHat: an installed major is kept, a pin is honoured,
+  # only a fresh host gets PGDG's current default via the unversioned
+  # "postgresql" metapackage.
+  - name: look for an already installed postgresql server
+    shell: |
+      set -o pipefail
+      { dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'postgresql-[0-9]*' 2>/dev/null || true; } \
+        | awk '$1 == "ii" && $2 ~ /^postgresql-[0-9]+$/ {sub("postgresql-", "", $2); print $2}' \
+        | sort -n | tail -1
+    args:
+      executable: /bin/bash
+    register: pg_major_installed_deb
+    changed_when: false
+
+  - name: pick the postgresql major version
+    set_fact:
+      pg_installed_major: "{{ pg_major_installed_deb.stdout | trim }}"
+      postgres_major: >-
+        {{ postgres_major_pin if postgres_major_pin | string | length > 0
+           else pg_major_installed_deb.stdout | trim }}
+
+  - name: refuse to install a second postgresql major next to the running one
+    assert:
+      that: >-
+        pg_installed_major | length == 0
+        or pg_installed_major == postgres_major | string
+        or postgres_allow_major_change | bool
+      fail_msg: >-
+        PostgreSQL {{ pg_installed_major }} is installed, but this run would
+        install {{ postgres_major }} (postgres_major_pin). That starts a second,
+        empty cluster - your data stays in {{ pg_installed_major }}. Upgrade with
+        pg_upgrade first, or set postgres_allow_major_change: true if a second
+        major side by side is really what you want.
+
   - name: install postgresql
-    # the unversioned "postgresql" package always depends on PGDG's current
-    # default major - this is what tracks "latest" on Debian/Ubuntu.
+    # postgresql-NN already pulls in its contrib modules (Debian folded
+    # contrib into the server package in v10).
     apt:
-      name: "{{ postgres_packages_debian }}"
+      name: "{{ ['postgresql-' ~ postgres_major] if postgres_major | length > 0 else postgres_packages_debian }}"
       state: present
   when: ansible_os_family == "Debian"

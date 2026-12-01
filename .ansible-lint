@@ -1,0 +1,18 @@
+---
+# ansible-lint config. Everything not listed here is enforced.
+profile: production
+
+exclude_paths:
+  - .github/
+  - reports/
+
+skip_list:
+  # Style only - the repo's naming/ordering conventions, not defects.
+  - name[casing]          # task names are lower-case sentences
+  - name[play]            # every role playbook is the one "installer" play
+  - key-order[task]       # `block:` before `when:` reads top-down here
+  - fqcn                  # short module names (package, template, ...)
+  - yaml                  # YAML style is yamllint's job (.yamllint)
+  # Deliberate choices, explained at each use:
+  - command-instead-of-module   # systemctl list-unit-files, rpm -qa queries
+  - command-instead-of-shell    # shell: kept where a pipe may be added later

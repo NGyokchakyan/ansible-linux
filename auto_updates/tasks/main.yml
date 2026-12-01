@@ -6,7 +6,9 @@
 # PPA) are deliberately left out of scope here - see defaults/main.yml -
 # those versions stay under this repo's control, not auto-bumped overnight.
 
-- block: #======RedHat======
+- name: RedHat
+
+  block:
   - name: install dnf-automatic
     package:
       name: ['dnf-automatic', 'dnf-utils']
@@ -49,7 +51,9 @@
     when: not (auto_updates_reboot | bool)
   when: ansible_os_family == "RedHat"
 
-- block: #======Debian======
+- name: Debian
+
+  block:
   - name: install unattended-upgrades
     apt:
       name: ['unattended-upgrades', 'apt-listchanges']

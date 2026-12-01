@@ -1,0 +1,7 @@
+---
+# ansible-galaxy collection install -r requirements.yml
+collections:
+  - name: community.general   # iptables_state
+    version: ">=9.0.0"
+  - name: ansible.posix       # selinux
+    version: ">=1.5.0"

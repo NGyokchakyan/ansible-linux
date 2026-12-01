@@ -22,7 +22,9 @@
       it), or set php_fpm_pool_user/php_fpm_pool_group to an existing
       user/group.
 
-- block: #======RedHat======
+- name: RedHat
+
+  block:
   # Remi ships PHP as module streams in remi-modular (php:remi-8.4), which
   # replace the base php-* packages at the distribution's own paths
   # (/etc/php.ini, /etc/php-fpm.d, service php-fpm). This is Remi's own
@@ -34,22 +36,26 @@
   - name: import Remi's GPG key
     rpm_key:
       key: "https://rpms.remirepo.net/enterprise/{{ ansible_distribution_major_version }}/RPM-GPG-KEY-remi"
+      fingerprint: "{{ remi_gpg_fingerprints[ansible_distribution_major_version | string] }}"
       state: present
   - name: install the Remi release package
     package:
       name: "https://rpms.remirepo.net/enterprise/remi-release-{{ ansible_distribution_major_version }}.rpm"
       state: present
-  - name: enable the php:remi-{{ php_remi_stream }} module stream
+  - name: enable the Remi module stream php:remi-{{ php_remi_stream }}
     # reset first so a host on the default (or another) stream switches
     # cleanly; skipped when the stream is already enabled.
     shell: |
       set -e
-      if dnf -q module list --enabled php 2>/dev/null | grep -q "remi-{{ php_remi_stream }} \[e\]"; then
+      set -o pipefail
+      if dnf -q module list --enabled php 2>/dev/null | grep "remi-{{ php_remi_stream }} \[e\]" >/dev/null; then
         exit 0
       fi
       dnf -y module reset php
       dnf -y module enable php:remi-{{ php_remi_stream }}
       echo CHANGED
+    args:
+      executable: /bin/bash
     register: php_module
     changed_when: "'CHANGED' in php_module.stdout"
   - name: install php 8.4 and extensions
@@ -77,7 +83,9 @@
       enabled: yes
   when: ansible_os_family == "RedHat"
 
-- block: #======Debian======
+- name: Debian
+
+  block:
   - name: install PPA dependencies
     apt:
       name: ['software-properties-common', 'gnupg', 'ca-certificates', 'apt-transport-https']
